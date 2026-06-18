@@ -36,14 +36,12 @@ spec:
             - name: NEXT_PUBLIC_DEMO_TENANT_ID
               value: {{ .Values.frontend.demoTenantId | quote }}
           readinessProbe:
-            httpGet:
-              path: /
+            tcpSocket:
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
           livenessProbe:
-            httpGet:
-              path: /
+            tcpSocket:
               port: http
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}

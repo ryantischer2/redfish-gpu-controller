@@ -21,11 +21,7 @@ security:
   datastorePodSecurityContext:
     seccompProfile:
       type: RuntimeDefault
-  datastoreContainerSecurityContext:
-    allowPrivilegeEscalation: false
-    capabilities:
-      drop:
-        - ALL
+  datastoreContainerSecurityContext: {}
 
 api:
   image: redfish-controller-api:0.1.0
