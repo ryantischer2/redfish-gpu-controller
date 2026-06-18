@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.crypto import decrypt_secret
 from app.models import Credential, EndpointGroupMembership
 
-CredentialScope = Literal["endpoint", "group"]
+CredentialScope = Literal["endpoint", "group", "tenant"]
 
 
 @dataclass(frozen=True)
@@ -73,28 +73,41 @@ async def select_credential_for_endpoint(
         )
     )
     group_ids = list(group_ids_result.all())
-    if not group_ids:
-        return None
+    if group_ids:
+        group_credential = await _first_credential(
+            session,
+            select(Credential)
+            .where(
+                Credential.tenant_id == tenant_id,
+                Credential.enabled.is_(True),
+                Credential.endpoint_id.is_(None),
+                Credential.group_id.in_(group_ids),
+            )
+            .order_by(Credential.priority, Credential.name)
+            .limit(1),
+        )
+        if group_credential is not None:
+            return CredentialMatch(
+                credential=group_credential,
+                scope="group",
+                group_id=group_credential.group_id,
+            )
 
-    group_credential = await _first_credential(
+    tenant_credential = await _first_credential(
         session,
         select(Credential)
         .where(
             Credential.tenant_id == tenant_id,
             Credential.enabled.is_(True),
             Credential.endpoint_id.is_(None),
-            Credential.group_id.in_(group_ids),
+            Credential.group_id.is_(None),
         )
         .order_by(Credential.priority, Credential.name)
         .limit(1),
     )
-    if group_credential is None:
+    if tenant_credential is None:
         return None
-    return CredentialMatch(
-        credential=group_credential,
-        scope="group",
-        group_id=group_credential.group_id,
-    )
+    return CredentialMatch(credential=tenant_credential, scope="tenant", group_id=None)
 
 
 async def resolve_credential_for_endpoint(

@@ -24,7 +24,7 @@ from app.schemas.endpoints import (
     GroupCreate,
     GroupRead,
 )
-from app.schemas.jobs import CsvImportPreview
+from app.schemas.jobs import CsvImportPreview, CsvImportResult
 from app.services.audit import record_audit
 from app.services.credentials import preview_credential_for_endpoint
 
@@ -256,10 +256,7 @@ async def list_credentials(
 
 @router.post("/imports/endpoints/csv/preview", response_model=CsvImportPreview)
 async def preview_endpoint_csv(file: UploadFile = File(...)) -> CsvImportPreview:
-    content = (await file.read()).decode("utf-8-sig")
-    reader = csv.DictReader(io.StringIO(content))
-    rows = list(reader)
-    columns = list(reader.fieldnames or [])
+    rows, columns = await _read_endpoint_csv(file)
     required = {"hostname", "address"}
     return CsvImportPreview(
         filename=file.filename or "upload.csv",
@@ -267,6 +264,93 @@ async def preview_endpoint_csv(file: UploadFile = File(...)) -> CsvImportPreview
         columns=columns,
         required_columns_present=required.issubset(set(columns)),
     )
+
+
+@router.post("/imports/endpoints/csv", response_model=CsvImportResult)
+async def import_endpoint_csv(
+    file: UploadFile = File(...),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    session: AsyncSession = Depends(session_dep),
+) -> CsvImportResult:
+    rows, columns = await _read_endpoint_csv(file)
+    required = {"hostname", "address"}
+    if not required.issubset(set(columns)):
+        raise HTTPException(status_code=400, detail="CSV requires hostname and address columns")
+
+    created = 0
+    updated = 0
+    skipped = 0
+    errors: list[str] = []
+    touched_endpoint_ids: list[str] = []
+
+    for row_number, row in enumerate(rows, start=2):
+        hostname = (row.get("hostname") or "").strip()
+        address = (row.get("address") or "").strip()
+        if not hostname or not address:
+            skipped += 1
+            errors.append(f"row {row_number}: hostname and address are required")
+            continue
+
+        try:
+            group_ids = _parse_uuid_list(row.get("group_ids") or row.get("groups") or "")
+            labels = _parse_labels(row.get("labels") or "")
+            port = _parse_port(row.get("port") or "")
+            verify_tls = _parse_bool(row.get("verify_tls") or "", default=True)
+        except ValueError as exc:
+            skipped += 1
+            errors.append(f"row {row_number}: {exc}")
+            continue
+
+        for group_id in group_ids:
+            await _get_group(session, tenant_id, group_id)
+
+        existing = await session.scalar(
+            select(Endpoint).where(Endpoint.tenant_id == tenant_id, Endpoint.hostname == hostname)
+        )
+        payload = {
+            "address": address,
+            "scheme": (row.get("scheme") or "https").strip() or "https",
+            "port": port,
+            "verify_tls": verify_tls,
+            "labels": labels,
+        }
+        if existing is None:
+            endpoint = Endpoint(tenant_id=tenant_id, hostname=hostname, **payload)
+            session.add(endpoint)
+            await session.flush()
+            created += 1
+        else:
+            endpoint = existing
+            for key, value in payload.items():
+                setattr(endpoint, key, value)
+            updated += 1
+        await _replace_group_memberships(session, tenant_id, endpoint.id, group_ids)
+        touched_endpoint_ids.append(str(endpoint.id))
+
+    result = CsvImportResult(
+        filename=file.filename or "upload.csv",
+        rows_seen=len(rows),
+        created=created,
+        updated=updated,
+        skipped=skipped,
+        errors=errors,
+    )
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="endpoint.csv_import",
+        resource_type="endpoint",
+        resource_id=None,
+        after={
+            **result.model_dump(),
+            "endpoint_ids": touched_endpoint_ids[:1000],
+            "endpoint_ids_truncated": len(touched_endpoint_ids) > 1000,
+        },
+    )
+    await session.commit()
+    return result
 
 
 async def _get_endpoint(session: AsyncSession, tenant_id: uuid.UUID, endpoint_id: uuid.UUID) -> Endpoint:
@@ -378,3 +462,44 @@ def _endpoint_snapshot(endpoint: Endpoint) -> dict:
         "verify_tls": endpoint.verify_tls,
         "labels": endpoint.labels,
     }
+
+
+async def _read_endpoint_csv(file: UploadFile) -> tuple[list[dict[str, str]], list[str]]:
+    content = (await file.read()).decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(content))
+    rows = [dict(row) for row in reader]
+    return rows, list(reader.fieldnames or [])
+
+
+def _parse_uuid_list(raw: str) -> list[uuid.UUID]:
+    values = [value.strip() for value in raw.replace(";", ",").split(",") if value.strip()]
+    return [uuid.UUID(value) for value in values]
+
+
+def _parse_labels(raw: str) -> dict:
+    if not raw.strip():
+        return {}
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("labels must be a JSON object")
+    return parsed
+
+
+def _parse_port(raw: str) -> int:
+    if not raw.strip():
+        return 443
+    port = int(raw)
+    if port < 1 or port > 65535:
+        raise ValueError("port must be between 1 and 65535")
+    return port
+
+
+def _parse_bool(raw: str, *, default: bool) -> bool:
+    if not raw.strip():
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "t", "yes", "y", "on"}:
+        return True
+    if normalized in {"0", "false", "f", "no", "n", "off"}:
+        return False
+    raise ValueError("verify_tls must be true or false")

@@ -98,7 +98,7 @@ class CredentialPreviewRead(BaseModel):
     resolved: bool
     credential_id: uuid.UUID | None = None
     credential_name: str | None = None
-    scope: Literal["endpoint", "group"] | None = None
+    scope: Literal["endpoint", "group", "tenant"] | None = None
     group_id: uuid.UUID | None = None
     priority: int | None = None
     can_decrypt: bool | None = None

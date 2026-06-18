@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     dashboard_builder_enabled: bool = Field(True, validation_alias="DASHBOARD_BUILDER_ENABLED")
     dev_header_auth_enabled: bool = Field(True, validation_alias="DEV_HEADER_AUTH_ENABLED")
     event_ingest_secret: str | None = Field(None, validation_alias="EVENT_INGEST_SECRET")
+    platform_admin_token: str | None = Field(None, validation_alias="PLATFORM_ADMIN_TOKEN")
+    cors_allowed_origins: str = Field("http://localhost:3000,http://127.0.0.1:3000", validation_alias="CORS_ALLOWED_ORIGINS")
     explorer_max_depth: int = Field(8, validation_alias="EXPLORER_MAX_DEPTH")
     explorer_max_resources: int = Field(2000, validation_alias="EXPLORER_MAX_RESOURCES")
 

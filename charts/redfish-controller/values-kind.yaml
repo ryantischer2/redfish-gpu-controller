@@ -17,6 +17,7 @@ scheduler:
 secrets:
   jwtSecret: local-kind-jwt-secret-change-before-production
   credentialMasterKey: local-kind-credential-master-key-change-before-production
+  platformAdminToken: ""
   databasePassword: redfish
   redisPassword: ""
 
@@ -38,3 +39,4 @@ config:
   jobDispatchEnabled: "true"
   devHeaderAuthEnabled: "true"
   eventIngestSecret: ""
+  corsAllowedOrigins: "http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:3001"

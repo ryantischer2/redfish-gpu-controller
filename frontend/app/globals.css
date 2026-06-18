@@ -137,6 +137,44 @@ select {
   gap: 18px;
 }
 
+.detail-shell {
+  min-height: 100vh;
+  padding: 24px;
+  display: grid;
+  align-content: start;
+  gap: 18px;
+}
+
+.detail-panel {
+  padding: 20px;
+  display: grid;
+  gap: 18px;
+}
+
+.detail-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.detail-heading h1 {
+  margin: 8px 0 4px;
+  font-size: 28px;
+}
+
+.detail-grid {
+  align-items: start;
+}
+
+.detail-stats {
+  grid-template-columns: repeat(4, minmax(120px, 1fr));
+}
+
+.detail-chips {
+  padding: 14px;
+}
+
 .status-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(150px, 1fr));
@@ -349,4 +387,3 @@ th {
     grid-template-columns: 1fr;
   }
 }
-

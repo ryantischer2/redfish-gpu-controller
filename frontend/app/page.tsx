@@ -150,8 +150,8 @@ export default async function Home() {
                     {endpoints.map((endpoint) => (
                       <tr id={`endpoint-${endpoint.id}`} key={endpoint.id}>
                         <td>
-                          <a className="button" href={`#endpoint-${endpoint.id}`} title={`Select ${endpoint.hostname}`}>
-                            Select
+                          <a className="button" href={`/endpoints/${endpoint.id}`} title={`Open ${endpoint.hostname}`}>
+                            Open
                           </a>
                         </td>
                         <td>
@@ -285,7 +285,14 @@ export default async function Home() {
                     </tr>
                   </thead>
                   <tbody>
-                    {gpuInventory.map((gpu) => (
+                    {gpuInventory.length === 0 ? (
+                      <tr>
+                        <td colSpan={7}>
+                          <span className="subtle">No live GPU inventory yet.</span>
+                        </td>
+                      </tr>
+                    ) : (
+                      gpuInventory.map((gpu) => (
                       <tr key={gpu.id}>
                         <td>
                           <strong>{gpu.endpoint}</strong>
@@ -309,7 +316,8 @@ export default async function Home() {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -322,7 +330,13 @@ export default async function Home() {
                   <span className="subtle">Snapshots and diffs</span>
                 </div>
                 <div className="list">
-                  {capabilitySnapshots.map((snapshot) => (
+                  {capabilitySnapshots.length === 0 ? (
+                    <div className="list-row">
+                      <strong>No snapshots yet</strong>
+                      <span className="subtle">Run discovery or polling to persist Redfish capability evidence.</span>
+                    </div>
+                  ) : (
+                    capabilitySnapshots.map((snapshot) => (
                     <div className="list-row" key={snapshot.id}>
                       <strong>{snapshot.endpoint}</strong>
                       <span className="subtle">
@@ -342,7 +356,8 @@ export default async function Home() {
                         ))}
                       </div>
                     </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
             </div>
@@ -355,7 +370,13 @@ export default async function Home() {
                 <span className="subtle">Drafts, readiness, and task tracking</span>
               </div>
               <div className="list">
-                {firmwarePlans.map((plan) => (
+                {firmwarePlans.length === 0 ? (
+                  <div className="list-row">
+                    <strong>No firmware plans</strong>
+                    <span className="subtle">Create a plan after inventory and artifact checks are available.</span>
+                  </div>
+                ) : (
+                  firmwarePlans.map((plan) => (
                   <div className="list-row" key={plan.id}>
                     <strong>
                       {plan.componentClass} to {plan.targetVersion}
@@ -371,7 +392,8 @@ export default async function Home() {
                       ))}
                     </div>
                   </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
 
@@ -382,7 +404,13 @@ export default async function Home() {
                   <span className="subtle">High-risk queue</span>
                 </div>
                 <div className="list">
-                  {approvals.map((approval) => (
+                  {approvals.length === 0 ? (
+                    <div className="list-row">
+                      <strong>No pending approvals</strong>
+                      <span className="subtle">High-risk operations require preview, confirmation, and audit evidence.</span>
+                    </div>
+                  ) : (
+                    approvals.map((approval) => (
                     <div className="list-row" key={approval.id}>
                       <strong>{approval.subject}</strong>
                       <span className="subtle">
@@ -390,7 +418,8 @@ export default async function Home() {
                       </span>
                       <code>{approval.requiredConfirmation}</code>
                     </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -400,7 +429,13 @@ export default async function Home() {
                   <span className="subtle">Constrained DSL</span>
                 </div>
                 <div className="list">
-                  {dashboards.map((dashboard) => (
+                  {dashboards.length === 0 ? (
+                    <div className="list-row">
+                      <strong>No dashboard drafts</strong>
+                      <span className="subtle">Draft constrained reports after live inventory is collected.</span>
+                    </div>
+                  ) : (
+                    dashboards.map((dashboard) => (
                     <div className="list-row" key={dashboard.id}>
                       <strong>{dashboard.name}</strong>
                       <span className="subtle">{dashboard.validation}</span>
@@ -412,7 +447,8 @@ export default async function Home() {
                         ))}
                       </div>
                     </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
             </div>

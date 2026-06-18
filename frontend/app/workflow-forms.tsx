@@ -5,7 +5,7 @@ import { Bot, DatabaseZap, FileUp, KeyRound, PlayCircle, ScrollText } from "luci
 import {
   createCredentialCandidate,
   createManualEndpoint,
-  previewEndpointCsv,
+  importEndpointCsv,
   queueSubnetDiscovery
 } from "./actions";
 import type { WorkflowActionState } from "./actions";
@@ -45,7 +45,7 @@ export function WorkflowForms({ groups }: WorkflowFormsProps) {
     createCredentialCandidate,
     initialWorkflowActionState
   );
-  const [csvState, csvAction, csvPending] = useActionState(previewEndpointCsv, initialWorkflowActionState);
+  const [csvState, csvAction, csvPending] = useActionState(importEndpointCsv, initialWorkflowActionState);
 
   return (
     <section className="forms" aria-label="Primary workflows">
@@ -125,13 +125,13 @@ export function WorkflowForms({ groups }: WorkflowFormsProps) {
       </form>
 
       <form className="form-block" action={csvAction}>
-        <h3>CSV Preview</h3>
+        <h3>CSV Import</h3>
         <div className="field">
           <label htmlFor="csv-file">File</label>
           <input id="csv-file" name="file" type="file" accept=".csv,text/csv" required />
         </div>
-        <button className="button primary" title="Preview endpoint CSV" disabled={csvPending}>
-          <FileUp size={16} /> {csvPending ? "Previewing" : "Preview CSV"}
+        <button className="button primary" title="Import endpoint CSV" disabled={csvPending}>
+          <FileUp size={16} /> {csvPending ? "Importing" : "Import CSV"}
         </button>
         <FormStatus message={csvState.message} status={csvState.status} />
       </form>

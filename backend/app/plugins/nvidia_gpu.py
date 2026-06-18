@@ -74,20 +74,15 @@ class NvidiaGpuRedfishPlugin:
                     metric = _metric_from_value(uri, item)
                     if metric:
                         metrics.append(metric)
-            for raw_name in [
-                "gpuPower_avg_N",
-                "gpuPowerLimit_N",
-                "gpuPowerCapabilitiesMin_N",
-                "gpuPowerCapabilitiesMax_N",
-            ]:
-                if raw_name in payload:
+            for raw_name, raw_value in payload.items():
+                if _looks_like_nvidia_power_metric(raw_name):
                     metrics.append(
                         TelemetryMetric(
                             component_type="gpu",
                             component_id=_component_id_from_metric(raw_name),
                             metric_name=_normalize_metric_name(raw_name),
                             raw_metric_name=raw_name,
-                            value=float(payload[raw_name]),
+                            value=float(raw_value),
                             unit="W",
                             source_uri=uri,
                         )
@@ -210,5 +205,21 @@ def _normalize_metric_name(raw_name: str) -> str:
 
 
 def _component_id_from_metric(raw_name: str) -> str:
-    match = re.search(r"(GPU[_A-Za-z0-9]*)", raw_name, re.IGNORECASE)
-    return match.group(1) if match else "unknown"
+    gpu_match = re.search(r"\bGPU[_\-/ ]?(\d+)", raw_name, re.IGNORECASE)
+    if gpu_match:
+        return f"GPU_{gpu_match.group(1)}"
+    nvidia_power_match = re.search(r"gpuPower(?:Capabilities)?(?:_avg|Limit|Min|Max)?[_-]?(\d+)$", raw_name, re.IGNORECASE)
+    if nvidia_power_match:
+        return f"GPU_{nvidia_power_match.group(1)}"
+    generic_index = re.search(r"[_-](\d+)$", raw_name)
+    return f"GPU_{generic_index.group(1)}" if generic_index else "unknown"
+
+
+def _looks_like_nvidia_power_metric(raw_name: str) -> bool:
+    return bool(
+        re.match(
+            r"^gpuPower(?:_avg|Limit|CapabilitiesMin|CapabilitiesMax|Min|Max)?[_-]?\d+$",
+            raw_name,
+            re.IGNORECASE,
+        )
+    )

@@ -27,10 +27,11 @@ spec:
               python - <<'PY'
               import socket
               import time
-              host = "{{ include "redfish-controller.fullname" . }}-timescaledb"
+              host = {{ ternary (printf "%q" (printf "%s-timescaledb" (include "redfish-controller.fullname" .))) (printf "%q" .Values.database.external.host) .Values.database.internal.enabled }}
+              port = {{ ternary 5432 .Values.database.external.port .Values.database.internal.enabled }}
               for _ in range(120):
                   try:
-                      with socket.create_connection((host, 5432), timeout=2):
+                      with socket.create_connection((host, port), timeout=2):
                           break
                   except OSError:
                       time.sleep(2)

@@ -8,11 +8,13 @@ export type WorkflowActionState = {
   message: string;
 };
 
-type CsvImportPreview = {
+type CsvImportResult = {
   filename: string;
   rows_seen: number;
-  columns: string[];
-  required_columns_present: boolean;
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
 };
 
 function value(formData: FormData, key: string): string {
@@ -140,7 +142,7 @@ export async function createCredentialCandidate(
   }
 }
 
-export async function previewEndpointCsv(
+export async function importEndpointCsv(
   _previousState: WorkflowActionState,
   formData: FormData
 ): Promise<WorkflowActionState> {
@@ -157,12 +159,13 @@ export async function previewEndpointCsv(
   try {
     const upload = new FormData();
     upload.set("file", file);
-    const preview = await apiPostForm<CsvImportPreview>("/api/v1/imports/endpoints/csv/preview", upload);
+    const result = await apiPostForm<CsvImportResult>("/api/v1/imports/endpoints/csv", upload);
+    revalidatePath("/");
     return {
-      status: "success",
-      message: `${preview?.filename ?? file.name}: ${preview?.rows_seen ?? 0} rows, ${
-        preview?.required_columns_present ? "required columns present" : "missing required columns"
-      }.`
+      status: result && result.errors.length > 0 ? "error" : "success",
+      message: `${result?.filename ?? file.name}: ${result?.created ?? 0} created, ${
+        result?.updated ?? 0
+      } updated, ${result?.skipped ?? 0} skipped.`
     };
   } catch (error) {
     return errorState(error);

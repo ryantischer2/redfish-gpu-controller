@@ -21,3 +21,41 @@ def test_nvidia_firmware_component_mapping() -> None:
     assert map_firmware_component_class("EROT_BMC_0") == "erot"
     assert map_firmware_component_class("NVSwitch_0") == "nvlink_switch"
 
+
+def test_nvidia_power_metrics_normalize_numbered_gpu_fields() -> None:
+    resources = {
+        "/redfish/v1/TelemetryService/MetricReports/GPU": {
+            "gpuPower_avg_0": 412.5,
+            "gpuPowerLimit_0": 700,
+            "gpuPowerCapabilitiesMin_1": 150,
+            "gpuPowerCapabilitiesMax_1": 800,
+        }
+    }
+
+    metrics = NvidiaGpuRedfishPlugin().normalize_telemetry(resources)
+
+    assert {(metric.component_id, metric.metric_name, metric.value) for metric in metrics} == {
+        ("GPU_0", "average_power_watts", 412.5),
+        ("GPU_0", "power_limit_watts", 700.0),
+        ("GPU_1", "min_power_watts", 150.0),
+        ("GPU_1", "max_power_watts", 800.0),
+    }
+
+
+def test_nvidia_metric_values_normalize_gpu_component_id() -> None:
+    resources = {
+        "/redfish/v1/TelemetryService/MetricReports/GPU": {
+            "MetricValues": [
+                {
+                    "MetricId": "GPU_7_PowerWatts",
+                    "MetricValue": "521",
+                    "MetricValueUnit": "W",
+                }
+            ]
+        }
+    }
+
+    metric = NvidiaGpuRedfishPlugin().normalize_telemetry(resources)[0]
+
+    assert metric.component_id == "GPU_7"
+    assert metric.metric_name == "gpu_7_powerwatts"

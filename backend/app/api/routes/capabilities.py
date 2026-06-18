@@ -1,11 +1,11 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import session_dep, tenant_id_dep
-from app.models import CapabilityDiff, CapabilitySnapshot, ResourceNode
+from app.models import CapabilityDiff, CapabilitySnapshot, FirmwareInventoryRecord, NormalizedGpu, ResourceNode
 
 router = APIRouter()
 
@@ -15,7 +15,7 @@ async def list_capability_snapshots(
     endpoint_id: uuid.UUID,
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
-    limit: int = 20,
+    limit: int = Query(default=20, ge=1, le=100),
 ) -> list[dict]:
     result = await session.scalars(
         select(CapabilitySnapshot)
@@ -47,7 +47,7 @@ async def list_resource_nodes(
     endpoint_id: uuid.UUID,
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
-    limit: int = 200,
+    limit: int = Query(default=200, ge=1, le=1000),
 ) -> list[dict]:
     result = await session.scalars(
         select(ResourceNode)
@@ -65,6 +65,59 @@ async def list_resource_nodes(
             "last_seen_at": node.last_seen_at,
         }
         for node in result
+    ]
+
+
+@router.get("/gpu-inventory")
+async def list_gpu_inventory(
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    session: AsyncSession = Depends(session_dep),
+    limit: int = Query(default=500, ge=1, le=5000),
+) -> list[dict]:
+    result = await session.scalars(
+        select(NormalizedGpu)
+        .where(NormalizedGpu.tenant_id == tenant_id)
+        .order_by(NormalizedGpu.endpoint_id, NormalizedGpu.gpu_id)
+        .limit(limit)
+    )
+    gpus = list(result)
+    if not gpus:
+        return []
+
+    endpoint_ids = {gpu.endpoint_id for gpu in gpus}
+    firmware_result = await session.scalars(
+        select(FirmwareInventoryRecord).where(
+            FirmwareInventoryRecord.tenant_id == tenant_id,
+            FirmwareInventoryRecord.endpoint_id.in_(endpoint_ids),
+        )
+    )
+    firmware_by_endpoint: dict[uuid.UUID, list[FirmwareInventoryRecord]] = {}
+    for record in firmware_result:
+        firmware_by_endpoint.setdefault(record.endpoint_id, []).append(record)
+
+    return [
+        {
+            "id": gpu.id,
+            "endpoint_id": gpu.endpoint_id,
+            "gpu_id": gpu.gpu_id,
+            "redfish_uri": gpu.redfish_uri,
+            "model": gpu.model,
+            "serial_number": gpu.serial_number,
+            "firmware_version": gpu.firmware_version,
+            "health": gpu.health,
+            "state": gpu.state,
+            "power_limit_watts": gpu.power_limit_watts,
+            "average_power_watts": gpu.average_power_watts,
+            "max_power_watts": gpu.max_power_watts,
+            "min_power_watts": gpu.min_power_watts,
+            "components": [
+                record.component_id
+                for record in firmware_by_endpoint.get(gpu.endpoint_id, [])
+                if record.component_class in {"gpu_tray", "nvlink_switch", "bmc", "bios", "erot"}
+            ][:8],
+            "last_seen_at": gpu.last_seen_at,
+        }
+        for gpu in gpus
     ]
 
 
@@ -92,4 +145,3 @@ async def get_capability_diff(
         "added_oem_fields": diff.added_oem_fields,
         "removed_oem_fields": diff.removed_oem_fields,
     }
-

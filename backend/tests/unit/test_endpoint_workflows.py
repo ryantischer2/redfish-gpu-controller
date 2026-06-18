@@ -5,7 +5,14 @@ import uuid
 import pytest
 from fastapi import HTTPException
 
-from app.api.routes.endpoints import _decode_endpoint_cursor, _encode_endpoint_cursor
+from app.api.routes.endpoints import (
+    _decode_endpoint_cursor,
+    _encode_endpoint_cursor,
+    _parse_bool,
+    _parse_labels,
+    _parse_port,
+    _parse_uuid_list,
+)
 from app.core.crypto import encrypt_secret
 from app.models import Credential, Endpoint
 from app.services.credentials import preview_credential_for_endpoint, resolve_credential_for_endpoint
@@ -29,12 +36,12 @@ class FakeCredentialSession:
         endpoint_credentials: list[Credential] | None = None,
         group_ids: list[uuid.UUID] | None = None,
         group_credentials: list[Credential] | None = None,
+        tenant_credentials: list[Credential] | None = None,
     ) -> None:
-        self._results = [
-            endpoint_credentials or [],
-            group_ids or [],
-            group_credentials or [],
-        ]
+        self._results = [endpoint_credentials or [], group_ids or []]
+        if group_ids:
+            self._results.append(group_credentials or [])
+        self._results.append(tenant_credentials or [])
         self.calls = 0
 
     async def scalars(self, statement):
@@ -58,6 +65,20 @@ def test_invalid_endpoint_cursor_returns_400() -> None:
         _decode_endpoint_cursor("not-json")
 
     assert exc.value.status_code == 400
+
+
+def test_csv_import_parsers_accept_production_fields() -> None:
+    group_id = uuid.uuid4()
+
+    assert _parse_uuid_list(f"{group_id}") == [group_id]
+    assert _parse_labels('{"rack":"R14","platform":"gpu"}') == {"rack": "R14", "platform": "gpu"}
+    assert _parse_port("8443") == 8443
+    assert _parse_bool("false", default=True) is False
+
+
+def test_csv_import_parser_rejects_invalid_labels() -> None:
+    with pytest.raises(ValueError):
+        _parse_labels("[1,2,3]")
 
 
 def test_credential_resolver_prefers_endpoint_scope_over_group_scope() -> None:
@@ -116,6 +137,32 @@ def test_credential_resolver_falls_back_to_group_scope() -> None:
     assert resolved.credential_id == group_credential.id
     assert resolved.scope == "group"
     assert resolved.group_id == group_id
+    assert session.calls == 3
+
+
+def test_credential_resolver_falls_back_to_tenant_scope() -> None:
+    tenant_id = uuid.uuid4()
+    endpoint_id = uuid.uuid4()
+    credential = _credential(
+        tenant_id=tenant_id,
+        endpoint_id=None,
+        group_id=None,
+        name="tenant",
+        priority=20,
+    )
+    session = FakeCredentialSession(
+        endpoint_credentials=[],
+        group_ids=[],
+        group_credentials=[],
+        tenant_credentials=[credential],
+    )
+
+    resolved = asyncio.run(resolve_credential_for_endpoint(session, tenant_id, endpoint_id))
+
+    assert resolved is not None
+    assert resolved.credential_id == credential.id
+    assert resolved.scope == "tenant"
+    assert resolved.group_id is None
     assert session.calls == 3
 
 

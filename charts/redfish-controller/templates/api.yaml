@@ -34,8 +34,10 @@ spec:
               mountPath: /var/lib/redfish-controller/firmware
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: /readyz
               port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
           livenessProbe:
             httpGet:
               path: /healthz
@@ -61,4 +63,3 @@ spec:
     - name: http
       port: 8000
       targetPort: http
-

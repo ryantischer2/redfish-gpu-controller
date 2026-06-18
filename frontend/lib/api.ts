@@ -12,6 +12,12 @@ export type Endpoint = {
   updated_at: string;
 };
 
+type EndpointPage = {
+  items: Endpoint[];
+  next_cursor: string | null;
+  page_size: number;
+};
+
 export type Group = {
   id: string;
   name: string;
@@ -51,6 +57,16 @@ export type CapabilitySnapshot = {
   unknownActions: string[];
 };
 
+type ApiCapabilitySnapshot = {
+  id: string;
+  discovered_at: string;
+  resource_count: number;
+  action_count: number;
+  firmware_inventory_count: number;
+  telemetry_metric_count: number;
+  unknown_actions: { name?: string }[];
+};
+
 export type GpuInventory = {
   id: string;
   endpoint: string;
@@ -61,6 +77,27 @@ export type GpuInventory = {
   averagePowerWatts: number;
   powerLimitWatts: number;
   components: string[];
+};
+
+type ApiGpuInventory = {
+  id: string;
+  endpoint_id: string;
+  gpu_id: string;
+  model: string | null;
+  firmware_version: string | null;
+  health: string | null;
+  power_limit_watts: number | null;
+  average_power_watts: number | null;
+  components: string[];
+};
+
+export type ResourceNode = {
+  uri: string;
+  odata_type: string | null;
+  name: string | null;
+  resource_kind: string;
+  status_health: string | null;
+  last_seen_at: string;
 };
 
 export type FirmwarePlan = {
@@ -152,23 +189,87 @@ export async function apiPostForm<T>(path: string, body: FormData): Promise<T | 
 }
 
 export async function loadControllerState() {
-  const [endpoints, groups, jobs] = await Promise.all([
-    apiGet<Endpoint[]>("/api/v1/endpoints"),
+  const [endpointResponse, groups, jobs] = await Promise.all([
+    apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
     apiGet<Group[]>("/api/v1/groups"),
     apiGet<Job[]>("/api/v1/jobs")
   ]);
+  const endpoints = Array.isArray(endpointResponse) ? endpointResponse : endpointResponse?.items;
+  const liveCapabilitySnapshots = endpoints ? await loadCapabilitySnapshots(endpoints) : null;
+  const liveGpuInventory = endpoints ? await loadGpuInventory(endpoints) : null;
 
   return {
     endpoints: endpoints ?? demoEndpoints,
     groups: groups ?? demoGroups,
     jobs: jobs ?? demoJobs,
-    agentSession: demoAgentSession,
-    capabilitySnapshots: demoCapabilitySnapshots,
-    gpuInventory: demoGpuInventory,
-    firmwarePlans: demoFirmwarePlans,
-    approvals: demoApprovals,
-    dashboards: demoDashboards,
+    agentSession: tenantId ? liveAgentSession : demoAgentSession,
+    capabilitySnapshots: tenantId ? liveCapabilitySnapshots ?? [] : demoCapabilitySnapshots,
+    gpuInventory: tenantId ? liveGpuInventory ?? [] : demoGpuInventory,
+    firmwarePlans: tenantId ? [] : demoFirmwarePlans,
+    approvals: tenantId ? [] : demoApprovals,
+    dashboards: tenantId ? [] : demoDashboards,
     usingDemoData: !tenantId
+  };
+}
+
+export async function loadEndpointDetail(endpointId: string) {
+  const endpoint = await apiGet<Endpoint>(`/api/v1/endpoints/${endpointId}`);
+  if (!endpoint) {
+    return null;
+  }
+  const [snapshots, resources] = await Promise.all([
+    apiGet<ApiCapabilitySnapshot[]>(`/api/v1/endpoints/${endpointId}/capability-snapshots`),
+    apiGet<ResourceNode[]>(`/api/v1/endpoints/${endpointId}/resources?limit=500`)
+  ]);
+  return {
+    endpoint,
+    snapshots: (snapshots ?? []).map((snapshot) => toCapabilitySnapshot(snapshot, endpoint)),
+    resources: resources ?? []
+  };
+}
+
+async function loadCapabilitySnapshots(endpoints: Endpoint[]): Promise<CapabilitySnapshot[]> {
+  const pairs = await Promise.all(
+    endpoints.slice(0, 50).map(async (endpoint) => {
+      const snapshots = await apiGet<ApiCapabilitySnapshot[]>(
+        `/api/v1/endpoints/${endpoint.id}/capability-snapshots?limit=1`
+      );
+      return (snapshots ?? []).map((snapshot) => toCapabilitySnapshot(snapshot, endpoint));
+    })
+  );
+  return pairs.flat();
+}
+
+async function loadGpuInventory(endpoints: Endpoint[]): Promise<GpuInventory[]> {
+  const endpointById = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint]));
+  const inventory = await apiGet<ApiGpuInventory[]>("/api/v1/gpu-inventory");
+  return (inventory ?? []).map((gpu) => {
+    const endpoint = endpointById.get(gpu.endpoint_id);
+    return {
+      id: gpu.id,
+      endpoint: endpoint?.hostname ?? gpu.endpoint_id,
+      platformClass: "gpu",
+      gpuCount: 1,
+      health: gpu.health ?? "unknown",
+      firmware: gpu.firmware_version ?? "unknown",
+      averagePowerWatts: gpu.average_power_watts ?? 0,
+      powerLimitWatts: gpu.power_limit_watts ?? 0,
+      components: gpu.components.length > 0 ? gpu.components : [gpu.gpu_id]
+    };
+  });
+}
+
+function toCapabilitySnapshot(snapshot: ApiCapabilitySnapshot, endpoint: Endpoint): CapabilitySnapshot {
+  return {
+    id: snapshot.id,
+    endpoint: endpoint.hostname,
+    discoveredAt: snapshot.discovered_at,
+    resourceCount: snapshot.resource_count,
+    actionCount: snapshot.action_count,
+    firmwareInventoryCount: snapshot.firmware_inventory_count,
+    telemetryMetricCount: snapshot.telemetry_metric_count,
+    addedMetrics: [],
+    unknownActions: snapshot.unknown_actions.map((action) => action.name ?? "unknown action")
   };
 }
 
@@ -178,6 +279,14 @@ const demoAgentSession: AgentSession = {
   intent: "firmware_plan",
   toolCalls: ["search_inventory", "search_firmware", "create_firmware_update_plan"],
   policy: "Awaiting target version, image checksum, maintenance window, and approval"
+};
+
+const liveAgentSession: AgentSession = {
+  prompt: "No active request",
+  response: "Submit a request to create a constrained, policy-checked plan.",
+  intent: "idle",
+  toolCalls: [],
+  policy: "No plan pending"
 };
 
 const demoCapabilitySnapshots: CapabilitySnapshot[] = [

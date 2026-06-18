@@ -34,6 +34,17 @@ class OperationJobCreate(BaseModel):
     confirmation_token: str | None = None
 
 
+class OperationJobPreview(BaseModel):
+    operation: str
+    endpoint_ids: list[uuid.UUID]
+    advisory_only: bool = True
+    execution_enabled: bool = False
+    confirmation_token: str
+    expires_at: datetime
+    required_permissions: list[str]
+    policy: dict
+
+
 class JobRead(OrmModel):
     id: uuid.UUID
     tenant_id: uuid.UUID
@@ -53,3 +64,12 @@ class CsvImportPreview(BaseModel):
     rows_seen: int
     columns: list[str]
     required_columns_present: bool
+
+
+class CsvImportResult(BaseModel):
+    filename: str
+    rows_seen: int
+    created: int
+    updated: int
+    skipped: int
+    errors: list[str] = []

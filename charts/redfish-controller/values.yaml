@@ -33,6 +33,7 @@ ingress:
 secrets:
   jwtSecret: change-me
   credentialMasterKey: change-me-with-32-plus-random-chars
+  platformAdminToken: ""
   databasePassword: redfish
   redisPassword: ""
 
@@ -71,3 +72,4 @@ config:
   jobDispatchEnabled: "true"
   devHeaderAuthEnabled: "false"
   eventIngestSecret: ""
+  corsAllowedOrigins: "http://localhost:3000,http://127.0.0.1:3000"

@@ -10,12 +10,22 @@ if [ -x ".venv312/bin/python" ]; then
 elif command -v pytest >/dev/null 2>&1 && command -v ruff >/dev/null 2>&1; then
   pytest backend/tests -q
   ruff check backend/app backend/tests
+elif [ "${ALLOW_MISSING_CHECK_TOOLS:-}" != "1" ]; then
+  echo "pytest and ruff are required; create .venv312 or set ALLOW_MISSING_CHECK_TOOLS=1" >&2
+  exit 1
 fi
 
 if command -v npm >/dev/null 2>&1; then
   (cd frontend && npm run lint && npm run build)
+elif [ "${ALLOW_MISSING_CHECK_TOOLS:-}" != "1" ]; then
+  echo "npm is required for frontend checks; set ALLOW_MISSING_CHECK_TOOLS=1 to skip" >&2
+  exit 1
 fi
 
 if command -v helm >/dev/null 2>&1; then
   helm lint charts/redfish-controller
+  helm template redfish charts/redfish-controller -f charts/redfish-controller/values-kind.yaml >/tmp/redfish-controller-kind.yaml
+elif [ "${ALLOW_MISSING_CHECK_TOOLS:-}" != "1" ]; then
+  echo "helm is required for chart checks; set ALLOW_MISSING_CHECK_TOOLS=1 to skip" >&2
+  exit 1
 fi
