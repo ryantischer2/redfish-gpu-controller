@@ -36,7 +36,7 @@ npm install
 npm run dev
 ```
 
-Without `NEXT_PUBLIC_DEMO_TENANT_ID`, the UI renders demo data. Set `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_DEMO_TENANT_ID` to point it at the API.
+Without a signed-in user or `NEXT_PUBLIC_DEMO_TENANT_ID`, the UI renders demo data. Set `NEXT_PUBLIC_API_BASE_URL` to point at the API, then sign in with a tenant slug and local user password. `NEXT_PUBLIC_DEMO_TENANT_ID` remains available for explicit local smoke/demo mode only.
 
 ## Kubernetes
 
@@ -54,15 +54,22 @@ For local Kind testing, use the repo script:
 
 The script creates or reuses a Kind cluster named `redfish-dev`, builds the API and frontend images, loads them into Kind, and installs the chart with `charts/redfish-controller/values-kind.yaml`.
 
-To test against live API data instead of frontend demo data:
+To bootstrap a local user and test against live API data:
 
 ```bash
 kubectl -n redfish-controller port-forward svc/redfish-redfish-controller-api 8000:8000
-curl -s -X POST http://localhost:8000/api/v1/tenants \
+TENANT_ID="$(curl -s -X POST http://localhost:8000/api/v1/tenants \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Test Tenant","slug":"test"}'
-TENANT_ID=<returned-id> ./scripts/kind-dev.sh
+  -d '{"name":"Test Tenant","slug":"test"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+USER_ID="$(curl -s -X POST "http://localhost:8000/api/v1/tenants/${TENANT_ID}/memberships" \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"operator@example.com","display_name":"Operator","roles":["tenant_admin"],"permissions":[]}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["user_id"])')"
+curl -s -X POST "http://localhost:8000/api/v1/users/${USER_ID}/password" \
+  -H 'Content-Type: application/json' \
+  -d '{"password":"local-test-password-12345"}'
 ```
+
+Open the frontend and sign in as `operator@example.com`, tenant `test`, password `local-test-password-12345`.
 
 External database deployments must use TimescaleDB with permission to create the `timescaledb` extension and hypertables. Plain PostgreSQL is not sufficient for the metrics store migrations.
 
@@ -71,7 +78,9 @@ Production installs must provide strong secrets and real auth integration:
 ```bash
 helm upgrade --install redfish-controller ./charts/redfish-controller \
   --set secrets.jwtSecret="$(openssl rand -hex 32)" \
-  --set secrets.credentialMasterKey="$(openssl rand -hex 32)"
+  --set secrets.credentialMasterKey="$(openssl rand -hex 32)" \
+  --set secrets.platformAdminToken="$(openssl rand -hex 32)" \
+  --set config.devHeaderAuthEnabled=false
 ```
 
 ## Development Loop

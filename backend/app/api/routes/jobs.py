@@ -40,6 +40,7 @@ router = APIRouter()
 
 @router.get("/jobs", response_model=list[JobRead])
 async def list_jobs(
+    _permission: None = Depends(require_permission("job:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = 100,

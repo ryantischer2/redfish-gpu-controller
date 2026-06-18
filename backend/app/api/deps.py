@@ -17,13 +17,17 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "tenant_admin": {"*"},
     "operator": {
         "audit:read",
+        "capability:read",
+        "credential:read",
+        "credential:preview",
         "credential:write",
         "discovery:write",
         "endpoint:read",
         "endpoint:write",
+        "job:read",
         "redfish:write",
     },
-    "viewer": {"audit:read", "endpoint:read"},
+    "viewer": {"audit:read", "capability:read", "endpoint:read", "job:read"},
 }
 
 
@@ -46,7 +50,7 @@ def tenant_id_dep(
     x_tenant_id: str | None = Header(default=None),
 ) -> uuid.UUID:
     settings = get_settings()
-    if settings.environment != "production" and settings.dev_header_auth_enabled:
+    if settings.environment != "production" and settings.dev_header_auth_enabled and not authorization:
         if not x_tenant_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -78,7 +82,7 @@ def actor_user_id_dep(
     x_user_id: str | None = Header(default=None),
 ) -> uuid.UUID | None:
     settings = get_settings()
-    if settings.environment != "production" and settings.dev_header_auth_enabled:
+    if settings.environment != "production" and settings.dev_header_auth_enabled and not authorization:
         if not x_user_id:
             return None
         try:
@@ -91,6 +95,18 @@ def actor_user_id_dep(
         return uuid.UUID(str(claims["sub"]))
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=401, detail="token sub claim must be a user UUID") from exc
+
+
+def optional_actor_user_id_dep(
+    authorization: str | None = Header(default=None),
+    x_user_id: str | None = Header(default=None),
+) -> uuid.UUID | None:
+    if authorization:
+        return actor_user_id_dep(authorization=authorization, x_user_id=x_user_id)
+    settings = get_settings()
+    if settings.environment != "production" and settings.dev_header_auth_enabled:
+        return actor_user_id_dep(authorization=authorization, x_user_id=x_user_id)
+    return None
 
 
 def platform_admin_dep(x_platform_admin_token: str | None = Header(default=None)) -> None:
@@ -108,13 +124,14 @@ def platform_admin_dep(x_platform_admin_token: str | None = Header(default=None)
 
 def require_permission(permission: str):
     async def dependency(
+        authorization: str | None = Header(default=None),
         x_permissions: str | None = Header(default=None),
         tenant_id: uuid.UUID = Depends(tenant_id_dep),
         actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
         session: AsyncSession = Depends(session_dep),
     ) -> None:
         settings = get_settings()
-        if settings.environment != "production" and settings.dev_header_auth_enabled:
+        if settings.environment != "production" and settings.dev_header_auth_enabled and not authorization:
             if x_permissions:
                 permissions = {item.strip() for item in x_permissions.split(",") if item.strip()}
                 if permission not in permissions and "*" not in permissions:
@@ -146,15 +163,6 @@ async def auth_context_dep(
     user = await session.get(User, actor_user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="authenticated user is inactive or missing")
-    if user.is_platform_admin:
-        return AuthContext(
-            tenant_id=tenant_id,
-            actor_user_id=actor_user_id,
-            roles=("platform_admin",),
-            permissions=frozenset({"*"}),
-            is_platform_admin=True,
-        )
-
     membership = await session.scalar(
         select(TenantMembership).where(
             TenantMembership.tenant_id == tenant_id,
@@ -172,6 +180,7 @@ async def auth_context_dep(
         actor_user_id=actor_user_id,
         roles=tuple(membership.roles),
         permissions=frozenset(permissions),
+        is_platform_admin=user.is_platform_admin,
     )
 
 
@@ -179,10 +188,24 @@ def _decode_bearer_claims(authorization: str | None) -> dict:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Bearer token is required")
     token = authorization.removeprefix("Bearer ").strip()
+    settings = get_settings()
     try:
-        return jwt.decode(token, get_settings().jwt_secret, algorithms=["HS256"])
+        claims = jwt.decode(
+            token,
+            settings.jwt_secret,
+            algorithms=["HS256"],
+            audience=settings.jwt_audience,
+            issuer=settings.jwt_issuer,
+        )
     except JWTError as exc:
         raise HTTPException(status_code=401, detail="invalid bearer token") from exc
+    required_claims = {"aud", "exp", "iat", "iss", "nbf", "sub", "tenant_id", "token_use"}
+    missing_claims = sorted(required_claims.difference(claims))
+    if missing_claims:
+        raise HTTPException(status_code=401, detail="invalid bearer token")
+    if claims.get("token_use") != "access":
+        raise HTTPException(status_code=401, detail="invalid bearer token")
+    return claims
 
 
 def _permissions_for_roles(roles: list[str]) -> set[str]:

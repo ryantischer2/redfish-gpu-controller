@@ -16,7 +16,8 @@ import {
   TriangleAlert,
   Upload
 } from "lucide-react";
-import { loadControllerState } from "@/lib/api";
+import { getControllerSession, loadControllerState } from "@/lib/api";
+import { AuthPanel } from "./auth-panel";
 import { WorkflowForms } from "./workflow-forms";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +35,7 @@ export default async function Home() {
     dashboards,
     usingDemoData
   } = await loadControllerState();
+  const session = await getControllerSession();
   const reachable = endpoints.filter((endpoint) => endpoint.status === "reachable").length;
   const degraded = endpoints.filter((endpoint) => endpoint.status === "degraded").length;
   const unreachable = endpoints.filter((endpoint) => endpoint.status === "unreachable").length;
@@ -75,10 +77,7 @@ export default async function Home() {
             <ShieldCheck size={18} /> Audit
           </button>
         </nav>
-        <div className="tenant-box">
-          <strong>Tenant</strong>
-          <span className="subtle">{usingDemoData ? "Demo tenant data" : "Live API tenant"}</span>
-        </div>
+        <AuthPanel session={session} usingDemoData={usingDemoData} />
       </aside>
 
       <section className="workspace">

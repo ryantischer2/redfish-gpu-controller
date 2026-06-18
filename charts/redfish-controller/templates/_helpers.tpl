@@ -155,6 +155,9 @@ redis://{{ include "redfish-controller.fullname" . }}-redis:6379/0
 {{- if and .Values.redis.internal.enabled (not .Values.secrets.redisPassword) -}}
 {{- fail "production internal Redis requires secrets.redisPassword" -}}
 {{- end -}}
+{{- if eq (toString .Values.config.devHeaderAuthEnabled) "true" -}}
+{{- fail "production requires config.devHeaderAuthEnabled=false" -}}
+{{- end -}}
 {{- if and (eq (toString .Values.config.redfishOperationExecutionEnabled) "true") (eq (toString .Values.config.devHeaderAuthEnabled) "true") -}}
 {{- fail "Redfish operation execution requires config.devHeaderAuthEnabled=false" -}}
 {{- end -}}

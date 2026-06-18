@@ -1,3 +1,5 @@
+import { cookies } from "next/headers";
+
 export type Endpoint = {
   id: string;
   hostname: string;
@@ -156,18 +158,56 @@ export type DashboardDefinition = {
   widgets: string[];
 };
 
+export type LoginResult = {
+  access_token: string;
+  token_type: "bearer";
+  expires_at: string;
+  tenant_id: string;
+  user_id: string;
+  roles: string[];
+};
+
+export type ControllerSession = {
+  tenantId: string;
+  userId: string;
+  roles: string[];
+  expiresAt: string;
+};
+
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 const tenantId = process.env.NEXT_PUBLIC_DEMO_TENANT_ID ?? "";
+const apiToken = process.env.REDFISH_API_TOKEN ?? "";
+const accessTokenCookie = "redfish_access_token";
+const sessionTenantCookie = "redfish_tenant_id";
+const sessionUserCookie = "redfish_user_id";
+const sessionRolesCookie = "redfish_roles";
+const sessionExpiresCookie = "redfish_expires_at";
 
-export const hasLiveTenant = Boolean(tenantId);
+export async function hasLiveTenant(): Promise<boolean> {
+  const session = await getControllerSession();
+  return Boolean(session || tenantId || apiToken);
+}
+
+async function apiHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  const cookieStore = await cookies();
+  const cookieToken = cookieStore.get(accessTokenCookie)?.value;
+  const bearerToken = cookieToken || apiToken;
+  if (bearerToken) {
+    headers.Authorization = `Bearer ${bearerToken}`;
+  } else if (tenantId) {
+    headers["X-Tenant-ID"] = tenantId;
+  }
+  return headers;
+}
 
 async function apiGet<T>(path: string): Promise<T | null> {
-  if (!tenantId) {
+  if (!(await hasLiveTenant())) {
     return null;
   }
 
   const response = await fetch(`${apiBase}${path}`, {
-    headers: { "X-Tenant-ID": tenantId },
+    headers: await apiHeaders(),
     cache: "no-store"
   });
 
@@ -179,16 +219,13 @@ async function apiGet<T>(path: string): Promise<T | null> {
 }
 
 export async function apiPostJson<T>(path: string, payload: Record<string, unknown>): Promise<T | null> {
-  if (!tenantId) {
+  if (!(await hasLiveTenant())) {
     return null;
   }
 
   const response = await fetch(`${apiBase}${path}`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Tenant-ID": tenantId
-    },
+    headers: await apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
     cache: "no-store"
   });
@@ -201,13 +238,13 @@ export async function apiPostJson<T>(path: string, payload: Record<string, unkno
 }
 
 export async function apiPostForm<T>(path: string, body: FormData): Promise<T | null> {
-  if (!tenantId) {
+  if (!(await hasLiveTenant())) {
     return null;
   }
 
   const response = await fetch(`${apiBase}${path}`, {
     method: "POST",
-    headers: { "X-Tenant-ID": tenantId },
+    headers: await apiHeaders(),
     body,
     cache: "no-store"
   });
@@ -245,6 +282,50 @@ function operationDetailMessage(detail: Record<string, unknown>): string {
   return JSON.stringify(detail);
 }
 
+export async function loginToController(payload: {
+  email: string;
+  password: string;
+  tenant_slug?: string;
+  tenant_id?: string;
+}): Promise<LoginResult> {
+  const response = await fetch(`${apiBase}/api/v1/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    cache: "no-store"
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response));
+  }
+  return response.json();
+}
+
+export async function getControllerSession(): Promise<ControllerSession | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(accessTokenCookie)?.value;
+  const tenant = cookieStore.get(sessionTenantCookie)?.value;
+  const user = cookieStore.get(sessionUserCookie)?.value;
+  const expires = cookieStore.get(sessionExpiresCookie)?.value;
+  if (!token || !tenant || !user || !expires) {
+    return null;
+  }
+  const roles = (cookieStore.get(sessionRolesCookie)?.value ?? "")
+    .split(",")
+    .map((role) => role.trim())
+    .filter(Boolean);
+  return { tenantId: tenant, userId: user, roles, expiresAt: expires };
+}
+
+export function controllerSessionCookieNames() {
+  return {
+    accessTokenCookie,
+    sessionTenantCookie,
+    sessionUserCookie,
+    sessionRolesCookie,
+    sessionExpiresCookie
+  };
+}
+
 export async function previewRedfishOperation(payload: {
   operation: RedfishOperationName;
   endpoint_ids: string[];
@@ -263,6 +344,7 @@ export async function submitRedfishOperation(payload: {
 }
 
 export async function loadControllerState() {
+  const liveTenant = await hasLiveTenant();
   const [endpointResponse, groups, jobs] = await Promise.all([
     apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
     apiGet<Group[]>("/api/v1/groups"),
@@ -276,13 +358,13 @@ export async function loadControllerState() {
     endpoints: endpoints ?? demoEndpoints,
     groups: groups ?? demoGroups,
     jobs: jobs ?? demoJobs,
-    agentSession: tenantId ? liveAgentSession : demoAgentSession,
-    capabilitySnapshots: tenantId ? liveCapabilitySnapshots ?? [] : demoCapabilitySnapshots,
-    gpuInventory: tenantId ? liveGpuInventory ?? [] : demoGpuInventory,
-    firmwarePlans: tenantId ? [] : demoFirmwarePlans,
-    approvals: tenantId ? [] : demoApprovals,
-    dashboards: tenantId ? [] : demoDashboards,
-    usingDemoData: !tenantId
+    agentSession: liveTenant ? liveAgentSession : demoAgentSession,
+    capabilitySnapshots: liveTenant ? liveCapabilitySnapshots ?? [] : demoCapabilitySnapshots,
+    gpuInventory: liveTenant ? liveGpuInventory ?? [] : demoGpuInventory,
+    firmwarePlans: liveTenant ? [] : demoFirmwarePlans,
+    approvals: liveTenant ? [] : demoApprovals,
+    dashboards: liveTenant ? [] : demoDashboards,
+    usingDemoData: !liveTenant
   };
 }
 

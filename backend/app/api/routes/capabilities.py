@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import session_dep, tenant_id_dep
+from app.api.deps import require_permission, session_dep, tenant_id_dep
 from app.models import CapabilityDiff, CapabilitySnapshot, FirmwareInventoryRecord, NormalizedGpu, ResourceNode
 
 router = APIRouter()
@@ -13,6 +13,7 @@ router = APIRouter()
 @router.get("/endpoints/{endpoint_id}/capability-snapshots")
 async def list_capability_snapshots(
     endpoint_id: uuid.UUID,
+    _permission: None = Depends(require_permission("capability:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=20, ge=1, le=100),
@@ -45,6 +46,7 @@ async def list_capability_snapshots(
 @router.get("/endpoints/{endpoint_id}/resources")
 async def list_resource_nodes(
     endpoint_id: uuid.UUID,
+    _permission: None = Depends(require_permission("capability:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=200, ge=1, le=1000),
@@ -70,6 +72,7 @@ async def list_resource_nodes(
 
 @router.get("/gpu-inventory")
 async def list_gpu_inventory(
+    _permission: None = Depends(require_permission("capability:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=500, ge=1, le=5000),
@@ -124,6 +127,7 @@ async def list_gpu_inventory(
 @router.get("/capability-diffs/{diff_id}")
 async def get_capability_diff(
     diff_id: uuid.UUID,
+    _permission: None = Depends(require_permission("capability:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> dict:

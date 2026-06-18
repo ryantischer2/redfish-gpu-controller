@@ -33,6 +33,7 @@ router = APIRouter()
 
 @router.get("/groups", response_model=list[GroupRead])
 async def list_groups(
+    _permission: None = Depends(require_permission("endpoint:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> list[EndpointGroup]:
@@ -69,6 +70,7 @@ async def create_group(
 
 @router.get("/endpoints", response_model=EndpointPage | list[EndpointRead])
 async def list_endpoints(
+    _permission: None = Depends(require_permission("endpoint:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=200, ge=1, le=1000),
@@ -108,6 +110,7 @@ async def list_endpoints(
 @router.get("/endpoints/{endpoint_id}", response_model=EndpointRead)
 async def get_endpoint(
     endpoint_id: uuid.UUID,
+    _permission: None = Depends(require_permission("endpoint:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> Endpoint:
@@ -248,6 +251,7 @@ async def create_credential(
 
 @router.get("/credentials", response_model=list[CredentialRead])
 async def list_credentials(
+    _permission: None = Depends(require_permission("credential:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> list[Credential]:
@@ -260,7 +264,10 @@ async def list_credentials(
 
 
 @router.post("/imports/endpoints/csv/preview", response_model=CsvImportPreview)
-async def preview_endpoint_csv(file: UploadFile = File(...)) -> CsvImportPreview:
+async def preview_endpoint_csv(
+    _permission: None = Depends(require_permission("endpoint:write")),
+    file: UploadFile = File(...),
+) -> CsvImportPreview:
     rows, columns = await _read_endpoint_csv(file)
     required = {"hostname", "address"}
     return CsvImportPreview(

@@ -1,13 +1,18 @@
 import asyncio
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
 from jose import jwt
 
 from app.api.deps import auth_context_dep, require_permission, tenant_id_dep
+from app.api.routes.auth import login_for_access_token
 from app.core.config import get_settings
-from app.models import TenantMembership, User
+from app.core.passwords import hash_password, verify_password
+from app.models import AuditLog, Tenant, TenantMembership, User
+from app.models.domain import TenantStatus
+from app.schemas.auth import LoginRequest
 
 
 class FakeAuthSession:
@@ -25,6 +30,49 @@ class FakeAuthSession:
         return self.membership
 
 
+class FakeLoginSession:
+    def __init__(self, tenant: Tenant | None, user: User | None, membership: TenantMembership | None) -> None:
+        self.tenant = tenant
+        self.user = user
+        self.membership = membership
+        self.added = []
+        self.committed = False
+        self.calls = 0
+
+    async def scalar(self, statement):
+        del statement
+        self.calls += 1
+        if self.calls == 1:
+            return self.tenant
+        if self.calls == 2:
+            return self.user
+        return self.membership
+
+    def add(self, value):
+        self.added.append(value)
+
+    async def commit(self):
+        self.committed = True
+
+
+def signed_access_token(*, tenant_id: uuid.UUID, user_id: uuid.UUID | None = None, overrides: dict | None = None) -> str:
+    now = datetime.now(UTC)
+    claims = {
+        "sub": str(user_id or uuid.uuid4()),
+        "tenant_id": str(tenant_id),
+        "iss": "redfish-controller",
+        "aud": "redfish-controller-api",
+        "iat": int(now.timestamp()),
+        "nbf": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=15)).timestamp()),
+        "token_use": "access",
+        "jti": str(uuid.uuid4()),
+    }
+    if overrides:
+        claims.update(overrides)
+    return jwt.encode(claims, "unit-test-secret", algorithm="HS256")
+
+
 @pytest.fixture(autouse=True)
 def production_auth_settings(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
@@ -37,26 +85,107 @@ def production_auth_settings(monkeypatch: pytest.MonkeyPatch):
 
 def test_tenant_id_dep_reads_tenant_from_signed_bearer_token() -> None:
     tenant_id = uuid.uuid4()
-    token = jwt.encode(
-        {"sub": str(uuid.uuid4()), "tenant_id": str(tenant_id)},
-        "unit-test-secret",
-        algorithm="HS256",
-    )
+    token = signed_access_token(tenant_id=tenant_id)
 
     assert tenant_id_dep(authorization=f"Bearer {token}", x_tenant_id=None) == tenant_id
 
 
 def test_tenant_id_dep_rejects_mismatched_header_tenant() -> None:
-    token = jwt.encode(
-        {"sub": str(uuid.uuid4()), "tenant_id": str(uuid.uuid4())},
-        "unit-test-secret",
-        algorithm="HS256",
-    )
+    token = signed_access_token(tenant_id=uuid.uuid4())
 
     with pytest.raises(HTTPException) as exc:
         tenant_id_dep(authorization=f"Bearer {token}", x_tenant_id=str(uuid.uuid4()))
 
     assert exc.value.status_code == 403
+
+
+def test_tenant_id_dep_rejects_token_missing_required_claims() -> None:
+    tenant_id = uuid.uuid4()
+    token = signed_access_token(tenant_id=tenant_id, overrides={"token_use": "refresh"})
+
+    with pytest.raises(HTTPException) as exc:
+        tenant_id_dep(authorization=f"Bearer {token}", x_tenant_id=None)
+
+    assert exc.value.status_code == 401
+
+
+def test_password_hash_verifies_without_storing_raw_password() -> None:
+    password_hash = hash_password("correct horse battery staple")
+
+    assert "correct horse battery staple" not in password_hash
+    assert password_hash.startswith("pbkdf2_sha256$")
+    assert password_hash != hash_password("correct horse battery staple")
+    assert verify_password("correct horse battery staple", password_hash)
+    assert not verify_password("wrong password", password_hash)
+
+
+def test_login_issues_signed_bearer_token_for_tenant_member() -> None:
+    tenant = Tenant(id=uuid.uuid4(), name="Production", slug="prod", status=TenantStatus.active)
+    user = User(
+        id=uuid.uuid4(),
+        email="operator@example.com",
+        display_name="Operator",
+        hashed_password=hash_password("correct horse battery staple"),
+        is_active=True,
+        is_platform_admin=False,
+    )
+    membership = TenantMembership(
+        tenant_id=tenant.id,
+        user_id=user.id,
+        roles=["operator"],
+        group_permissions={},
+    )
+    session = FakeLoginSession(tenant, user, membership)
+
+    token = asyncio.run(
+        login_for_access_token(
+            LoginRequest(
+                email="operator@example.com",
+                password="correct horse battery staple",
+                tenant_slug="prod",
+            ),
+            session=session,
+        )
+    )
+    claims = jwt.decode(
+        token.access_token,
+        "unit-test-secret",
+        algorithms=["HS256"],
+        audience="redfish-controller-api",
+        issuer="redfish-controller",
+    )
+
+    assert token.token_type == "bearer"
+    assert claims["sub"] == str(user.id)
+    assert claims["tenant_id"] == str(tenant.id)
+    assert claims["roles"] == ["operator"]
+    assert claims["token_use"] == "access"
+    assert claims["aud"] == "redfish-controller-api"
+    assert session.committed is True
+    assert any(isinstance(item, AuditLog) and item.action == "auth.login" for item in session.added)
+
+
+def test_login_rejects_wrong_password_without_revealing_user_state() -> None:
+    tenant = Tenant(id=uuid.uuid4(), name="Production", slug="prod", status=TenantStatus.active)
+    user = User(
+        id=uuid.uuid4(),
+        email="operator@example.com",
+        display_name="Operator",
+        hashed_password=hash_password("correct horse battery staple"),
+        is_active=True,
+    )
+    session = FakeLoginSession(tenant, user, None)
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            login_for_access_token(
+                LoginRequest(email="operator@example.com", password="wrong-password", tenant_slug="prod"),
+                session=session,
+            )
+        )
+
+    assert exc.value.status_code == 401
+    assert exc.value.detail == "invalid credentials"
 
 
 def test_auth_context_derives_permissions_from_membership_roles() -> None:

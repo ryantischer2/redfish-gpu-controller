@@ -84,6 +84,31 @@ select {
   gap: 6px;
 }
 
+.auth-box {
+  gap: 8px;
+}
+
+.auth-box label {
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.auth-box input {
+  min-width: 0;
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid #42546d;
+  border-radius: 6px;
+  background: #111827;
+  color: #f8fafc;
+  padding: 0 10px;
+}
+
+.auth-box .button {
+  justify-content: center;
+  width: 100%;
+}
+
 .workspace {
   min-width: 0;
 }

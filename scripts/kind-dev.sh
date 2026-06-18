@@ -14,6 +14,7 @@ SKIP_DOCKER_BUILD="${SKIP_DOCKER_BUILD:-false}"
 SKIP_IMAGE_LOAD="${SKIP_IMAGE_LOAD:-false}"
 SKIP_SMOKE="${SKIP_SMOKE:-false}"
 KEEP_PORT_FORWARDS="${KEEP_PORT_FORWARDS:-true}"
+DOCKER_NO_CACHE="${DOCKER_NO_CACHE:-false}"
 FULLNAME="${RELEASE_NAME}-redfish-controller"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -46,8 +47,12 @@ if ! kind get clusters | grep -qx "${CLUSTER_NAME}"; then
 fi
 
 if [[ "${SKIP_DOCKER_BUILD}" != "true" ]]; then
-  docker build -t "${API_IMAGE}" backend
-  docker build -t "${FRONTEND_IMAGE}" frontend
+  DOCKER_BUILD_FLAGS=()
+  if [[ "${DOCKER_NO_CACHE}" == "true" ]]; then
+    DOCKER_BUILD_FLAGS+=(--no-cache)
+  fi
+  docker build "${DOCKER_BUILD_FLAGS[@]}" -t "${API_IMAGE}" backend
+  docker build "${DOCKER_BUILD_FLAGS[@]}" -t "${FRONTEND_IMAGE}" frontend
 fi
 
 if [[ "${SKIP_IMAGE_LOAD}" != "true" ]]; then
@@ -115,12 +120,18 @@ API health:
 API readiness:
   http://127.0.0.1:${API_LOCAL_PORT}/readyz
 
-Create a live test tenant:
-  curl -s -X POST http://127.0.0.1:${API_LOCAL_PORT}/api/v1/tenants \\
+Bootstrap a live test login:
+  TENANT_ID="\$(curl -s -X POST http://127.0.0.1:${API_LOCAL_PORT}/api/v1/tenants \\
     -H 'Content-Type: application/json' \\
-    -d '{"name":"Test Tenant","slug":"test"}'
+    -d '{"name":"Test Tenant","slug":"test"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+  USER_ID="\$(curl -s -X POST "http://127.0.0.1:${API_LOCAL_PORT}/api/v1/tenants/\${TENANT_ID}/memberships" \\
+    -H 'Content-Type: application/json' \\
+    -d '{"email":"operator@example.com","display_name":"Operator","roles":["tenant_admin"],"permissions":[]}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["user_id"])')"
+  curl -s -X POST "http://127.0.0.1:${API_LOCAL_PORT}/api/v1/users/\${USER_ID}/password" \\
+    -H 'Content-Type: application/json' \\
+    -d '{"password":"local-test-password-12345"}'
 
-Then reinstall with that tenant id:
-  TENANT_ID=<returned-id> ./scripts/kind-dev.sh
+Then sign in at the frontend as operator@example.com, tenant test,
+password local-test-password-12345.
 
 EOF

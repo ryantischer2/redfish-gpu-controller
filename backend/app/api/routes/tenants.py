@@ -4,8 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import actor_user_id_dep, platform_admin_dep, session_dep, tenant_id_dep
+from app.api.deps import optional_actor_user_id_dep, platform_admin_dep, require_permission, session_dep, tenant_id_dep
+from app.core.passwords import hash_password
 from app.models import AuditLog, Tenant, TenantMembership, User
+from app.schemas.auth import UserPasswordSet
 from app.schemas.tenants import AuditLogRead, TenantCreate, TenantMembershipCreate, TenantMembershipRead, TenantRead
 from app.services.audit import record_audit
 
@@ -17,7 +19,7 @@ async def create_tenant(
     payload: TenantCreate,
     _platform_admin: None = Depends(platform_admin_dep),
     session: AsyncSession = Depends(session_dep),
-    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(optional_actor_user_id_dep),
 ) -> Tenant:
     tenant = Tenant(name=payload.name, slug=payload.slug)
     session.add(tenant)
@@ -63,7 +65,7 @@ async def upsert_tenant_membership(
     payload: TenantMembershipCreate,
     _platform_admin: None = Depends(platform_admin_dep),
     session: AsyncSession = Depends(session_dep),
-    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(optional_actor_user_id_dep),
 ) -> TenantMembershipRead:
     tenant = await session.get(Tenant, tenant_id)
     if not tenant:
@@ -117,6 +119,32 @@ async def upsert_tenant_membership(
     return _membership_read(membership, user)
 
 
+@router.post("/users/{user_id}/password")
+async def set_user_password(
+    user_id: uuid.UUID,
+    payload: UserPasswordSet,
+    _platform_admin: None = Depends(platform_admin_dep),
+    session: AsyncSession = Depends(session_dep),
+    actor_user_id: uuid.UUID | None = Depends(optional_actor_user_id_dep),
+) -> dict[str, str]:
+    user = await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="user not found")
+    user.hashed_password = hash_password(payload.password)
+    await record_audit(
+        session,
+        tenant_id=None,
+        actor_user_id=actor_user_id,
+        action="user.password.set",
+        resource_type="user",
+        resource_id=str(user.id),
+        sensitivity="secret",
+        after={"user_id": str(user.id), "email": user.email},
+    )
+    await session.commit()
+    return {"status": "updated"}
+
+
 @router.get("/tenants/{tenant_id}/memberships", response_model=list[TenantMembershipRead])
 async def list_tenant_memberships(
     tenant_id: uuid.UUID,
@@ -136,6 +164,7 @@ async def list_tenant_memberships(
 
 @router.get("/audit-logs", response_model=list[AuditLogRead])
 async def list_audit_logs(
+    _permission: None = Depends(require_permission("audit:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = 100,

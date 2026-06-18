@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     )
     redis_url: str = Field("redis://localhost:6379/0", validation_alias="REDIS_URL")
     jwt_secret: str = Field("change-me-in-production", validation_alias="JWT_SECRET")
+    jwt_issuer: str = Field("redfish-controller", validation_alias="JWT_ISSUER")
+    jwt_audience: str = Field("redfish-controller-api", validation_alias="JWT_AUDIENCE")
     credential_master_key: str = Field(
         "dev-only-unsafe-master-key-change-me",
         validation_alias="CREDENTIAL_MASTER_KEY",
@@ -33,9 +35,10 @@ class Settings(BaseSettings):
     redfish_operation_concurrency: int = Field(8, validation_alias="REDFISH_OPERATION_CONCURRENCY")
     job_dispatch_enabled: bool = Field(True, validation_alias="JOB_DISPATCH_ENABLED")
     dashboard_builder_enabled: bool = Field(True, validation_alias="DASHBOARD_BUILDER_ENABLED")
-    dev_header_auth_enabled: bool = Field(True, validation_alias="DEV_HEADER_AUTH_ENABLED")
+    dev_header_auth_enabled: bool = Field(False, validation_alias="DEV_HEADER_AUTH_ENABLED")
     event_ingest_secret: str | None = Field(None, validation_alias="EVENT_INGEST_SECRET")
     platform_admin_token: str | None = Field(None, validation_alias="PLATFORM_ADMIN_TOKEN")
+    access_token_ttl_minutes: int = Field(480, validation_alias="ACCESS_TOKEN_TTL_MINUTES")
     cors_allowed_origins: str = Field(
         "http://localhost:3000,http://127.0.0.1:3000",
         validation_alias="CORS_ALLOWED_ORIGINS",

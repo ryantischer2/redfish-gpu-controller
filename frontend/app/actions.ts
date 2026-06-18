@@ -1,10 +1,13 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import {
   apiPostForm,
   apiPostJson,
+  controllerSessionCookieNames,
   hasLiveTenant,
+  loginToController,
   previewRedfishOperation,
   submitRedfishOperation,
   type Job,
@@ -103,6 +106,79 @@ function errorState(error: unknown): WorkflowActionState {
   };
 }
 
+export async function loginController(
+  _previousState: WorkflowActionState,
+  formData: FormData
+): Promise<WorkflowActionState> {
+  const email = value(formData, "email").toLowerCase();
+  const password = value(formData, "password");
+  const tenant = value(formData, "tenant");
+
+  if (!email || !password || !tenant) {
+    return { status: "error", message: "Email, password, and tenant are required." };
+  }
+
+  try {
+    const result = await loginToController({
+      email,
+      password,
+      tenant_slug: tenant
+    });
+    const cookieStore = await cookies();
+    const names = controllerSessionCookieNames();
+    const expires = new Date(result.expires_at);
+    const secure = process.env.NODE_ENV === "production";
+    cookieStore.set(names.accessTokenCookie, result.access_token, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure,
+      path: "/",
+      expires
+    });
+    cookieStore.set(names.sessionTenantCookie, result.tenant_id, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure,
+      path: "/",
+      expires
+    });
+    cookieStore.set(names.sessionUserCookie, result.user_id, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure,
+      path: "/",
+      expires
+    });
+    cookieStore.set(names.sessionRolesCookie, result.roles.join(","), {
+      httpOnly: true,
+      sameSite: "lax",
+      secure,
+      path: "/",
+      expires
+    });
+    cookieStore.set(names.sessionExpiresCookie, result.expires_at, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure,
+      path: "/",
+      expires
+    });
+    revalidatePath("/");
+    return { status: "success", message: "Signed in." };
+  } catch (error) {
+    return errorState(error);
+  }
+}
+
+export async function logoutController(): Promise<void> {
+  const cookieStore = await cookies();
+  const names = controllerSessionCookieNames();
+  for (const name of Object.values(names)) {
+    cookieStore.delete(name);
+  }
+  revalidatePath("/");
+}
+
 export async function createManualEndpoint(
   _previousState: WorkflowActionState,
   formData: FormData
@@ -114,7 +190,7 @@ export async function createManualEndpoint(
     return { status: "error", message: "Hostname and address are required." };
   }
 
-  if (!hasLiveTenant) {
+  if (!(await hasLiveTenant())) {
     return { status: "success", message: `Demo endpoint staged: ${hostname} (${address}).` };
   }
 
@@ -144,7 +220,7 @@ export async function queueSubnetDiscovery(
     return { status: "error", message: "At least one CIDR is required." };
   }
 
-  if (!hasLiveTenant) {
+  if (!(await hasLiveTenant())) {
     return { status: "success", message: `Demo discovery queued for ${cidrs.join(", ")}.` };
   }
 
@@ -178,7 +254,7 @@ export async function createCredentialCandidate(
     return { status: "error", message: "Name, username, and password are required." };
   }
 
-  if (!hasLiveTenant) {
+  if (!(await hasLiveTenant())) {
     return { status: "success", message: `Demo credential staged: ${name}.` };
   }
 
@@ -207,7 +283,7 @@ export async function importEndpointCsv(
     return { status: "error", message: "Choose a CSV file to preview." };
   }
 
-  if (!hasLiveTenant) {
+  if (!(await hasLiveTenant())) {
     return { status: "success", message: `Demo CSV preview ready: ${file.name}.` };
   }
 
@@ -245,7 +321,7 @@ export async function previewRedfishOperationAction(
     return { status: "error", message: "Select at least one endpoint before previewing." };
   }
 
-  if (!hasLiveTenant) {
+  if (!(await hasLiveTenant())) {
     return {
       status: "success",
       message: `Demo preview ready for ${endpointIds.length} endpoint${endpointIds.length === 1 ? "" : "s"}.`,
@@ -312,7 +388,7 @@ export async function submitRedfishOperationAction(
     return { status: "error", message: "Preview the operation before submitting.", preview: previousState.preview };
   }
 
-  if (!hasLiveTenant) {
+  if (!(await hasLiveTenant())) {
     return {
       status: "success",
       message: `Demo operation submitted in advisory mode for ${endpointIds.length} endpoint${
