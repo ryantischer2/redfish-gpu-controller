@@ -151,7 +151,7 @@ def upgrade() -> None:
         sa.Column("value", sa.Float, nullable=False),
         sa.Column("unit", sa.String(40)),
         sa.Column("labels", postgresql.JSONB, nullable=False, server_default="{}"),
-        sa.Column("observed_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("observed_at", sa.DateTime(timezone=True), nullable=False, primary_key=True),
     )
     op.create_index("ix_metric_endpoint_time", "metric_samples", ["tenant_id", "endpoint_id", "observed_at"])
     op.execute("SELECT create_hypertable('metric_samples', 'observed_at', if_not_exists => TRUE)")
@@ -163,7 +163,7 @@ def upgrade() -> None:
         sa.Column("event_type", sa.String(160), nullable=False),
         sa.Column("severity", sa.String(40)),
         sa.Column("payload", postgresql.JSONB, nullable=False, server_default="{}"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), primary_key=True),
     )
     op.create_index("ix_event_tenant_created", "event_logs", ["tenant_id", "created_at"])
     op.execute("SELECT create_hypertable('event_logs', 'created_at', if_not_exists => TRUE)")
@@ -224,4 +224,3 @@ def downgrade() -> None:
         "tenants",
     ]:
         op.drop_table(table_name)
-

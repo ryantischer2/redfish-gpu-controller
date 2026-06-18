@@ -60,7 +60,9 @@ class Tenant(Base, TimestampMixin):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     slug: Mapped[str] = mapped_column(String(80), nullable=False, unique=True, index=True)
-    status: Mapped[TenantStatus] = mapped_column(Enum(TenantStatus), default=TenantStatus.active)
+    status: Mapped[TenantStatus] = mapped_column(
+        Enum(TenantStatus, native_enum=False), default=TenantStatus.active
+    )
     retention_policy: Mapped[dict] = mapped_column(JSONB, default=dict)
 
 
@@ -133,7 +135,9 @@ class Endpoint(Base, TimestampMixin):
     serial_number: Mapped[str | None] = mapped_column(String(128))
     vendor: Mapped[str | None] = mapped_column(String(128))
     model: Mapped[str | None] = mapped_column(String(255))
-    status: Mapped[EndpointStatus] = mapped_column(Enum(EndpointStatus), default=EndpointStatus.unknown)
+    status: Mapped[EndpointStatus] = mapped_column(
+        Enum(EndpointStatus, native_enum=False), default=EndpointStatus.unknown
+    )
     verify_tls: Mapped[bool] = mapped_column(Boolean, default=True)
     capabilities: Mapped[dict] = mapped_column(JSONB, default=dict)
     inventory: Mapped[dict] = mapped_column(JSONB, default=dict)
@@ -191,7 +195,9 @@ class Job(Base, TimestampMixin):
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     job_type: Mapped[str] = mapped_column(String(80), nullable=False)
-    status: Mapped[JobStatus] = mapped_column(Enum(JobStatus), default=JobStatus.queued)
+    status: Mapped[JobStatus] = mapped_column(
+        Enum(JobStatus, native_enum=False), default=JobStatus.queued
+    )
     progress: Mapped[int] = mapped_column(Integer, default=0)
     parameters: Mapped[dict] = mapped_column(JSONB, default=dict)
     result: Mapped[dict] = mapped_column(JSONB, default=dict)
@@ -227,7 +233,7 @@ class MetricSample(Base):
     value: Mapped[float] = mapped_column(nullable=False)
     unit: Mapped[str | None] = mapped_column(String(40))
     labels: Mapped[dict] = mapped_column(JSONB, default=dict)
-    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
 
 
 class EventLog(Base):
@@ -240,7 +246,7 @@ class EventLog(Base):
     event_type: Mapped[str] = mapped_column(String(160), nullable=False)
     severity: Mapped[str | None] = mapped_column(String(40))
     payload: Mapped[dict] = mapped_column(JSONB, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True, server_default=func.now())
 
 
 class FirmwareArtifact(Base, TimestampMixin):
@@ -406,7 +412,7 @@ class FirmwareUpdatePlan(Base, TimestampMixin):
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     status: Mapped[FirmwarePlanStatus] = mapped_column(
-        Enum(FirmwarePlanStatus), default=FirmwarePlanStatus.draft
+        Enum(FirmwarePlanStatus, native_enum=False), default=FirmwarePlanStatus.draft
     )
     target_selector: Mapped[dict] = mapped_column(JSONB, default=dict)
     target_device_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
@@ -435,7 +441,7 @@ class FirmwareUpdatePlanItem(Base, TimestampMixin):
     target_version: Mapped[str] = mapped_column(String(120), nullable=False)
     target_uri: Mapped[str | None] = mapped_column(String(1024))
     eligibility_status: Mapped[PlanItemEligibility] = mapped_column(
-        Enum(PlanItemEligibility), default=PlanItemEligibility.blocked
+        Enum(PlanItemEligibility, native_enum=False), default=PlanItemEligibility.blocked
     )
     eligibility_reasons: Mapped[list[str]] = mapped_column(JSONB, default=list)
     task_uri: Mapped[str | None] = mapped_column(String(1024))

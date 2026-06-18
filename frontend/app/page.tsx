@@ -19,6 +19,8 @@ import {
 import { loadControllerState } from "@/lib/api";
 import { WorkflowForms } from "./workflow-forms";
 
+export const dynamic = "force-dynamic";
+
 export default async function Home() {
   const {
     endpoints,
