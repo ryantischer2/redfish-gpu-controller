@@ -19,10 +19,16 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: timescaledb
     spec:
+      serviceAccountName: {{ include "redfish-controller.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.security.datastorePodSecurityContext | nindent 8 }}
       containers:
         - name: timescaledb
           image: {{ .Values.database.internal.image }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- toYaml .Values.security.datastoreContainerSecurityContext | nindent 12 }}
           ports:
             - name: postgres
               containerPort: 5432
@@ -39,6 +45,20 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -67,4 +87,3 @@ spec:
       port: 5432
       targetPort: postgres
 {{- end }}
-

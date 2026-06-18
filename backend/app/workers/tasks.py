@@ -5,7 +5,7 @@ from sqlalchemy import or_, select
 
 from app.core.config import get_settings
 from app.db.session import AsyncSessionLocal
-from app.models import Endpoint, EndpointGroupMembership, Job, ResourceNode
+from app.models import Endpoint, EndpointGroupMembership, Job, OperationConfirmationToken, ResourceNode
 from app.models.domain import EndpointStatus, JobStatus
 from app.redfish.client import DeterministicRedfishClient
 from app.redfish.explorer import ExploreEndpointRequest, explore_redfish_graph
@@ -155,18 +155,18 @@ async def _persist_endpoint_exploration(session, tenant_id: uuid.UUID, endpoint:
 
 async def _redfish_operation(job_id: uuid.UUID) -> dict:
     async with AsyncSessionLocal() as session:
-        job = await session.get(Job, job_id)
+        job = await _claim_queued_operation_job(session, job_id)
         if not job:
-            return {"error": "job not found"}
-        job.status = JobStatus.running
-        await session.commit()
+            return {"skipped": "job not found or already claimed"}
 
+        execution_results = []
         try:
             if not get_settings().redfish_operation_execution_enabled:
                 raise RuntimeError("Redfish operation execution is disabled")
 
             params = job.parameters or {}
             operation = str(params["operation"])
+            await _validate_executable_operation_job(session, job, operation, params)
             endpoint_ids = [uuid.UUID(str(endpoint_id)) for endpoint_id in params.get("endpoint_ids", [])]
             endpoint_result = await session.scalars(
                 select(Endpoint).where(Endpoint.tenant_id == job.tenant_id, Endpoint.id.in_(endpoint_ids))
@@ -211,6 +211,24 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
                             "elapsed_ms": response.elapsed_ms,
                         }
                     )
+                    await record_audit(
+                        session,
+                        tenant_id=job.tenant_id,
+                        actor_user_id=job.created_by_user_id,
+                        action="redfish.operation.request",
+                        resource_type="endpoint",
+                        resource_id=str(endpoint.id),
+                        sensitivity="high_risk",
+                        after={
+                            "job_id": str(job.id),
+                            "operation": operation,
+                            "method": response.method,
+                            "uri": response.uri,
+                            "status_code": response.status_code,
+                            "elapsed_ms": response.elapsed_ms,
+                        },
+                    )
+                    await session.commit()
                     if response.status_code >= 400:
                         raise RuntimeError(
                             f"{endpoint.hostname} {request.method} {request.uri} returned {response.status_code}"
@@ -250,11 +268,35 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
                 resource_type="job",
                 resource_id=str(job.id),
                 sensitivity="high_risk",
-                after={"error": job.error},
+                after={"error": job.error, "partial_results": execution_results},
                 result="failed",
             )
             await session.commit()
             return {"error": job.error}
+
+
+async def _claim_queued_operation_job(session, job_id: uuid.UUID) -> Job | None:
+    job = await session.scalar(select(Job).where(Job.id == job_id).with_for_update())
+    if job is None:
+        await session.commit()
+        return None
+    if job.status != JobStatus.queued:
+        await record_audit(
+            session,
+            tenant_id=job.tenant_id,
+            actor_user_id=job.created_by_user_id,
+            action="redfish.operation.duplicate_delivery",
+            resource_type="job",
+            resource_id=str(job.id),
+            sensitivity="high_risk",
+            after={"status": job.status.value if hasattr(job.status, "value") else str(job.status)},
+            result="skipped",
+        )
+        await session.commit()
+        return None
+    job.status = JobStatus.running
+    await session.commit()
+    return job
 
 
 async def _resource_payloads_for_endpoint(
@@ -266,3 +308,29 @@ async def _resource_payloads_for_endpoint(
         select(ResourceNode).where(ResourceNode.tenant_id == tenant_id, ResourceNode.endpoint_id == endpoint_id)
     )
     return {node.uri: node.raw_json for node in rows}
+
+
+async def _validate_executable_operation_job(session, job: Job, operation: str, params: dict) -> None:
+    expected_job_type = f"redfish.operation.{operation}"
+    policy = params.get("policy") or {}
+    confirmation = params.get("confirmation") or {}
+    if job.job_type != expected_job_type:
+        raise RuntimeError(f"refusing non-executable Redfish job type: {job.job_type}")
+    if params.get("mode") != "execution-enabled":
+        raise RuntimeError("refusing Redfish operation job without execution-enabled mode")
+    if policy.get("execution_enabled") is not True or policy.get("advisory_only") is not False:
+        raise RuntimeError("refusing Redfish operation job without execution policy approval")
+    token_fingerprint = confirmation.get("token_fingerprint")
+    if not isinstance(token_fingerprint, str) or not token_fingerprint:
+        raise RuntimeError("refusing Redfish operation job without confirmation fingerprint")
+    consumed_confirmation = await session.scalar(
+        select(OperationConfirmationToken).where(
+            OperationConfirmationToken.tenant_id == job.tenant_id,
+            OperationConfirmationToken.consumed_by_job_id == job.id,
+            OperationConfirmationToken.operation == operation,
+            OperationConfirmationToken.token_fingerprint == token_fingerprint,
+            OperationConfirmationToken.consumed_at.is_not(None),
+        )
+    )
+    if consumed_confirmation is None:
+        raise RuntimeError("refusing Redfish operation job without consumed confirmation record")

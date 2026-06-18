@@ -22,6 +22,8 @@ def create_app() -> FastAPI:
             raise RuntimeError("production requires strong JWT_SECRET and CREDENTIAL_MASTER_KEY values")
         if not settings.platform_admin_token:
             raise RuntimeError("production requires PLATFORM_ADMIN_TOKEN")
+    if settings.redfish_operation_execution_enabled and settings.dev_header_auth_enabled:
+        raise RuntimeError("Redfish operation execution requires DEV_HEADER_AUTH_ENABLED=false")
     app = FastAPI(title=settings.app_name, version="0.1.0")
     origins = [origin.strip() for origin in settings.cors_allowed_origins.split(",") if origin.strip()]
     app.add_middleware(

@@ -1,6 +1,32 @@
 global:
   imagePullPolicy: IfNotPresent
 
+serviceAccount:
+  create: true
+  name: ""
+
+security:
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+  datastorePodSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  datastoreContainerSecurityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+
 api:
   image: redfish-controller-api:0.1.0
   replicas: 2

@@ -17,10 +17,16 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: frontend
     spec:
+      serviceAccountName: {{ include "redfish-controller.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.security.podSecurityContext | nindent 8 }}
       containers:
         - name: frontend
           image: {{ .Values.frontend.image }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- toYaml .Values.security.containerSecurityContext | nindent 12 }}
           ports:
             - name: http
               containerPort: 3000
@@ -29,6 +35,16 @@ spec:
               value: "http://{{ include "redfish-controller.fullname" . }}-api:8000"
             - name: NEXT_PUBLIC_DEMO_TENANT_ID
               value: {{ .Values.frontend.demoTenantId | quote }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
 ---

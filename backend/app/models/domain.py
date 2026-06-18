@@ -204,6 +204,25 @@ class Job(Base, TimestampMixin):
     error: Mapped[str | None] = mapped_column(Text)
 
 
+class OperationConfirmationToken(Base):
+    __tablename__ = "operation_confirmation_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_fingerprint", name="uq_operation_confirmation_token_fingerprint"),
+        Index("ix_operation_confirmations_tenant_expires", "tenant_id", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    operation: Mapped[str] = mapped_column(String(80), nullable=False)
+    endpoint_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    token_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consumed_by_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     __table_args__ = (Index("ix_audit_tenant_created", "tenant_id", "created_at"),)

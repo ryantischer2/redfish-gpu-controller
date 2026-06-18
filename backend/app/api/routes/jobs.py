@@ -20,7 +20,9 @@ from app.services.audit import record_audit
 from app.services.jobs import create_job
 from app.services.operation_confirmation import (
     InvalidOperationConfirmation,
+    consume_operation_confirmation,
     create_operation_confirmation_token,
+    store_operation_confirmation,
     token_fingerprint,
     verify_operation_confirmation_token,
 )
@@ -162,6 +164,29 @@ async def create_operation_job(
             status_code=400,
             detail=f"high-risk operation requires a valid confirmation token: {exc}",
         ) from exc
+    try:
+        consumed_confirmation = await consume_operation_confirmation(
+            session,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            operation=payload.operation,
+            endpoint_ids=payload.endpoint_ids,
+            token=payload.confirmation_token or "",
+        )
+    except InvalidOperationConfirmation as exc:
+        await _audit_denied_operation(
+            session,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            payload=payload,
+            reason=str(exc),
+            details={"operation": payload.operation, "endpoint_count": len(payload.endpoint_ids)},
+        )
+        await session.commit()
+        raise HTTPException(
+            status_code=400,
+            detail=f"high-risk operation requires a consumed preview token: {exc}",
+        ) from exc
 
     safe_parameters = payload.model_dump(mode="json", exclude={"confirmation_token"})
     mode = "execution-enabled" if get_settings().redfish_operation_execution_enabled else "advisory"
@@ -185,6 +210,7 @@ async def create_operation_job(
         parameters=safe_parameters,
     )
     await session.flush()
+    consumed_confirmation.consumed_by_job_id = job.id
     await record_audit(
         session,
         tenant_id=tenant_id,
@@ -264,6 +290,15 @@ async def preview_operation_job(
         actor_user_id=actor_user_id,
         operation=payload.operation,
         endpoint_ids=payload.endpoint_ids,
+    )
+    await store_operation_confirmation(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        operation=payload.operation,
+        endpoint_ids=payload.endpoint_ids,
+        token=token,
+        expires_at=expires_at,
     )
     preview = OperationJobPreview(
         operation=payload.operation,

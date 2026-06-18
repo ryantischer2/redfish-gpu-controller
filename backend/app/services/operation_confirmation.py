@@ -6,6 +6,11 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import OperationConfirmationToken
+
 
 class InvalidOperationConfirmation(ValueError):
     pass
@@ -95,6 +100,65 @@ def verify_operation_confirmation_token(
 
 def token_fingerprint(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+async def store_operation_confirmation(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    operation: str,
+    endpoint_ids: list[uuid.UUID],
+    token: str,
+    expires_at: datetime,
+) -> OperationConfirmationToken:
+    record = OperationConfirmationToken(
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        operation=operation,
+        endpoint_ids=_endpoint_id_values(endpoint_ids),
+        token_fingerprint=token_fingerprint(token),
+        expires_at=expires_at,
+    )
+    session.add(record)
+    return record
+
+
+async def consume_operation_confirmation(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    operation: str,
+    endpoint_ids: list[uuid.UUID],
+    token: str,
+    now: datetime | None = None,
+) -> OperationConfirmationToken:
+    record = await session.scalar(
+        select(OperationConfirmationToken)
+        .where(OperationConfirmationToken.token_fingerprint == token_fingerprint(token))
+        .with_for_update()
+    )
+    if record is None:
+        raise InvalidOperationConfirmation("confirmation token was not previewed")
+    if (
+        record.tenant_id != tenant_id
+        or record.actor_user_id != actor_user_id
+        or record.operation != operation
+        or record.endpoint_ids != _endpoint_id_values(endpoint_ids)
+    ):
+        raise InvalidOperationConfirmation("confirmation token record does not match requested operation")
+    if record.consumed_at is not None:
+        raise InvalidOperationConfirmation("confirmation token already consumed")
+    consumed_at = now or datetime.now(UTC)
+    if record.expires_at <= consumed_at:
+        raise InvalidOperationConfirmation("confirmation token expired")
+    record.consumed_at = consumed_at
+    return record
+
+
+def _endpoint_id_values(endpoint_ids: list[uuid.UUID]) -> list[str]:
+    return sorted(str(endpoint_id) for endpoint_id in endpoint_ids)
 
 
 def _sign(secret: str, payload_segment: str) -> str:

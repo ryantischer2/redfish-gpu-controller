@@ -13,6 +13,14 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
+{{- define "redfish-controller.serviceAccountName" -}}
+{{- if .Values.serviceAccount.name -}}
+{{ .Values.serviceAccount.name }}
+{{- else -}}
+{{ include "redfish-controller.fullname" . }}
+{{- end -}}
+{{- end -}}
+
 {{- define "redfish-controller.databaseHost" -}}
 {{- if .Values.database.internal.enabled -}}
 {{ include "redfish-controller.fullname" . }}-timescaledb
@@ -61,7 +69,11 @@ postgresql+asyncpg://{{ include "redfish-controller.databaseUsername" . }}:$(DAT
 
 {{- define "redfish-controller.redisUrl" -}}
 {{- if .Values.redis.internal.enabled -}}
+{{- if .Values.secrets.redisPassword -}}
+redis://:{{ .Values.secrets.redisPassword }}@{{ include "redfish-controller.fullname" . }}-redis:6379/0
+{{- else -}}
 redis://{{ include "redfish-controller.fullname" . }}-redis:6379/0
+{{- end -}}
 {{- else -}}
 {{ .Values.redis.external.url }}
 {{- end -}}
@@ -76,6 +88,15 @@ redis://{{ include "redfish-controller.fullname" . }}-redis:6379/0
 {{- end -}}
 {{- if has .Values.secrets.credentialMasterKey $weakCredential -}}
 {{- fail "production requires a non-placeholder secrets.credentialMasterKey" -}}
+{{- end -}}
+{{- if and .Values.database.internal.enabled (eq .Values.secrets.databasePassword "redfish") -}}
+{{- fail "production internal database requires a non-placeholder secrets.databasePassword" -}}
+{{- end -}}
+{{- if and .Values.redis.internal.enabled (not .Values.secrets.redisPassword) -}}
+{{- fail "production internal Redis requires secrets.redisPassword" -}}
+{{- end -}}
+{{- if and (eq (toString .Values.config.redfishOperationExecutionEnabled) "true") (eq (toString .Values.config.devHeaderAuthEnabled) "true") -}}
+{{- fail "Redfish operation execution requires config.devHeaderAuthEnabled=false" -}}
 {{- end -}}
 {{- if not .Values.secrets.platformAdminToken -}}
 {{- fail "production requires secrets.platformAdminToken" -}}

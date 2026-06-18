@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 from app.models.domain import JobStatus
 from app.schemas.common import OrmModel
 
+MAX_OPERATION_ENDPOINTS = 100
+
 
 class DiscoveryJobCreate(BaseModel):
     cidrs: list[str] = Field(min_length=1)
@@ -29,7 +31,7 @@ class OperationJobCreate(BaseModel):
         "virtual_media_attach",
         "virtual_media_detach",
     ]
-    endpoint_ids: list[uuid.UUID] = Field(min_length=1)
+    endpoint_ids: list[uuid.UUID] = Field(min_length=1, max_length=MAX_OPERATION_ENDPOINTS)
     parameters: dict = {}
     confirmation_token: str | None = None
 
