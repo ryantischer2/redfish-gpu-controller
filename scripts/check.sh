@@ -7,6 +7,12 @@ PYTHONPYCACHEPREFIX="${PYTHONPYCACHEPREFIX:-/private/tmp/redfish_pycache}" \
 if [ -x ".venv312/bin/python" ]; then
   .venv312/bin/python -m pytest backend/tests -q
   .venv312/bin/python -m ruff check backend/app backend/tests
+  if .venv312/bin/python -c "import pip_audit" >/dev/null 2>&1; then
+    .venv312/bin/python -m pip_audit --path .venv312
+  elif [ "${ALLOW_MISSING_CHECK_TOOLS:-}" != "1" ]; then
+    echo "pip-audit is required for dependency checks; install it or set ALLOW_MISSING_CHECK_TOOLS=1" >&2
+    exit 1
+  fi
 elif command -v pytest >/dev/null 2>&1 && command -v ruff >/dev/null 2>&1; then
   pytest backend/tests -q
   ruff check backend/app backend/tests
@@ -16,7 +22,7 @@ elif [ "${ALLOW_MISSING_CHECK_TOOLS:-}" != "1" ]; then
 fi
 
 if command -v npm >/dev/null 2>&1; then
-  (cd frontend && npm run lint && npm run build)
+  (cd frontend && npm run lint && npm run build && npm audit --audit-level=high)
 elif [ "${ALLOW_MISSING_CHECK_TOOLS:-}" != "1" ]; then
   echo "npm is required for frontend checks; set ALLOW_MISSING_CHECK_TOOLS=1 to skip" >&2
   exit 1

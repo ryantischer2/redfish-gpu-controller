@@ -42,6 +42,7 @@ class OperationJobPreview(BaseModel):
     confirmation_token: str
     expires_at: datetime
     required_permissions: list[str]
+    required_capabilities: list[str]
     policy: dict
 
 

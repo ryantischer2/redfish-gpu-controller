@@ -26,12 +26,19 @@ class Settings(BaseSettings):
     agent_enabled: bool = Field(True, validation_alias="AGENT_ENABLED")
     explorer_enabled: bool = Field(True, validation_alias="EXPLORER_ENABLED")
     firmware_execution_enabled: bool = Field(False, validation_alias="FIRMWARE_EXECUTION_ENABLED")
+    redfish_operation_execution_enabled: bool = Field(
+        False,
+        validation_alias="REDFISH_OPERATION_EXECUTION_ENABLED",
+    )
     job_dispatch_enabled: bool = Field(True, validation_alias="JOB_DISPATCH_ENABLED")
     dashboard_builder_enabled: bool = Field(True, validation_alias="DASHBOARD_BUILDER_ENABLED")
     dev_header_auth_enabled: bool = Field(True, validation_alias="DEV_HEADER_AUTH_ENABLED")
     event_ingest_secret: str | None = Field(None, validation_alias="EVENT_INGEST_SECRET")
     platform_admin_token: str | None = Field(None, validation_alias="PLATFORM_ADMIN_TOKEN")
-    cors_allowed_origins: str = Field("http://localhost:3000,http://127.0.0.1:3000", validation_alias="CORS_ALLOWED_ORIGINS")
+    cors_allowed_origins: str = Field(
+        "http://localhost:3000,http://127.0.0.1:3000",
+        validation_alias="CORS_ALLOWED_ORIGINS",
+    )
     explorer_max_depth: int = Field(8, validation_alias="EXPLORER_MAX_DEPTH")
     explorer_max_resources: int = Field(2000, validation_alias="EXPLORER_MAX_RESOURCES")
 

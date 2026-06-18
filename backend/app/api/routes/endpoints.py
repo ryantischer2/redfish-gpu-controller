@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import actor_user_id_dep, session_dep, tenant_id_dep
+from app.api.deps import actor_user_id_dep, require_permission, session_dep, tenant_id_dep
 from app.core.crypto import encrypt_secret
 from app.models import Credential, Endpoint, EndpointGroup, EndpointGroupMembership
 from app.models.domain import EndpointStatus
@@ -45,6 +45,7 @@ async def list_groups(
 @router.post("/groups", response_model=GroupRead)
 async def create_group(
     payload: GroupCreate,
+    _permission: None = Depends(require_permission("endpoint:write")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
@@ -116,6 +117,7 @@ async def get_endpoint(
 @router.post("/endpoints", response_model=EndpointRead)
 async def create_endpoint(
     payload: EndpointCreate,
+    _permission: None = Depends(require_permission("endpoint:write")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
@@ -143,6 +145,7 @@ async def create_endpoint(
 async def update_endpoint(
     endpoint_id: uuid.UUID,
     payload: EndpointUpdate,
+    _permission: None = Depends(require_permission("endpoint:write")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
@@ -172,6 +175,7 @@ async def update_endpoint(
 @router.post("/endpoints/{endpoint_id}/credentials/preview", response_model=CredentialPreviewRead)
 async def preview_endpoint_credential(
     endpoint_id: uuid.UUID,
+    _permission: None = Depends(require_permission("credential:preview")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
@@ -201,6 +205,7 @@ async def preview_endpoint_credential(
 @router.post("/credentials", response_model=CredentialRead)
 async def create_credential(
     payload: CredentialCreate,
+    _permission: None = Depends(require_permission("credential:write")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
@@ -269,6 +274,7 @@ async def preview_endpoint_csv(file: UploadFile = File(...)) -> CsvImportPreview
 @router.post("/imports/endpoints/csv", response_model=CsvImportResult)
 async def import_endpoint_csv(
     file: UploadFile = File(...),
+    _permission: None = Depends(require_permission("endpoint:write")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),

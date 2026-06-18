@@ -10,7 +10,7 @@ from app.agent.tool_schemas import (
     CreateDashboardDraftRequest,
     CreateFirmwareUpdatePlanRequest,
 )
-from app.api.deps import actor_user_id_dep, session_dep, tenant_id_dep
+from app.api.deps import actor_user_id_dep, require_permission, session_dep, tenant_id_dep
 from app.core.config import get_settings
 from app.models import DashboardDefinition, FirmwareUpdatePlan
 from app.services.audit import record_audit
@@ -30,6 +30,7 @@ async def create_agent_plan(payload: AgentMessageRequest) -> AgentPlanResponse:
 @router.post("/firmware/plans")
 async def create_firmware_update_plan(
     payload: CreateFirmwareUpdatePlanRequest,
+    _permission: None = Depends(require_permission("firmware:plan:create")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
@@ -61,6 +62,7 @@ async def create_firmware_update_plan(
 @router.post("/dashboards/drafts")
 async def create_dashboard_definition_draft(
     payload: CreateDashboardDraftRequest,
+    _permission: None = Depends(require_permission("dashboard:write")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),

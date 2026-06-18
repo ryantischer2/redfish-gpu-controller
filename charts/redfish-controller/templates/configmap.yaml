@@ -10,8 +10,6 @@ data:
   DEFAULT_SCAN_TIMEOUT_SECONDS: {{ .Values.config.defaultScanTimeoutSeconds | quote }}
   JOB_DISPATCH_ENABLED: {{ .Values.config.jobDispatchEnabled | quote }}
   DEV_HEADER_AUTH_ENABLED: {{ .Values.config.devHeaderAuthEnabled | quote }}
+  REDFISH_OPERATION_EXECUTION_ENABLED: {{ .Values.config.redfishOperationExecutionEnabled | quote }}
   FIRMWARE_STORAGE_PATH: "/var/lib/redfish-controller/firmware"
   CORS_ALLOWED_ORIGINS: {{ .Values.config.corsAllowedOrigins | quote }}
-  {{- if .Values.config.eventIngestSecret }}
-  EVENT_INGEST_SECRET: {{ .Values.config.eventIngestSecret | quote }}
-  {{- end }}

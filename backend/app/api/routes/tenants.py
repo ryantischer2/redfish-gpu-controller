@@ -5,8 +5,8 @@ from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import actor_user_id_dep, platform_admin_dep, session_dep, tenant_id_dep
-from app.models import AuditLog, Tenant
-from app.schemas.tenants import AuditLogRead, TenantCreate, TenantRead
+from app.models import AuditLog, Tenant, TenantMembership, User
+from app.schemas.tenants import AuditLogRead, TenantCreate, TenantMembershipCreate, TenantMembershipRead, TenantRead
 from app.services.audit import record_audit
 
 router = APIRouter()
@@ -57,6 +57,83 @@ async def get_tenant(
     return tenant
 
 
+@router.post("/tenants/{tenant_id}/memberships", response_model=TenantMembershipRead)
+async def upsert_tenant_membership(
+    tenant_id: uuid.UUID,
+    payload: TenantMembershipCreate,
+    _platform_admin: None = Depends(platform_admin_dep),
+    session: AsyncSession = Depends(session_dep),
+    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+) -> TenantMembershipRead:
+    tenant = await session.get(Tenant, tenant_id)
+    if not tenant:
+        raise HTTPException(status_code=404, detail="tenant not found")
+
+    user = await session.scalar(select(User).where(User.email == payload.email.lower()))
+    if user is None:
+        user = User(
+            email=payload.email.lower(),
+            display_name=payload.display_name,
+            is_active=payload.is_active,
+        )
+        session.add(user)
+        await session.flush()
+    else:
+        user.display_name = payload.display_name
+        user.is_active = payload.is_active
+
+    membership = await session.scalar(
+        select(TenantMembership).where(
+            TenantMembership.tenant_id == tenant_id,
+            TenantMembership.user_id == user.id,
+        )
+    )
+    if membership is None:
+        membership = TenantMembership(
+            tenant_id=tenant_id,
+            user_id=user.id,
+        )
+        session.add(membership)
+    membership.roles = payload.roles
+    membership.group_permissions = {"permissions": payload.permissions}
+    await session.flush()
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="tenant.membership.upsert",
+        resource_type="tenant_membership",
+        resource_id=str(membership.id),
+        after={
+            "user_id": str(user.id),
+            "email": user.email,
+            "roles": membership.roles,
+            "permissions": payload.permissions,
+        },
+    )
+    await session.commit()
+    await session.refresh(membership)
+    await session.refresh(user)
+    return _membership_read(membership, user)
+
+
+@router.get("/tenants/{tenant_id}/memberships", response_model=list[TenantMembershipRead])
+async def list_tenant_memberships(
+    tenant_id: uuid.UUID,
+    _platform_admin: None = Depends(platform_admin_dep),
+    session: AsyncSession = Depends(session_dep),
+) -> list[TenantMembershipRead]:
+    if await session.get(Tenant, tenant_id) is None:
+        raise HTTPException(status_code=404, detail="tenant not found")
+    result = await session.execute(
+        select(TenantMembership, User)
+        .join(User, User.id == TenantMembership.user_id)
+        .where(TenantMembership.tenant_id == tenant_id)
+        .order_by(User.email)
+    )
+    return [_membership_read(membership, user) for membership, user in result.all()]
+
+
 @router.get("/audit-logs", response_model=list[AuditLogRead])
 async def list_audit_logs(
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
@@ -71,3 +148,18 @@ async def list_audit_logs(
     )
     result = await session.scalars(query)
     return list(result)
+
+
+def _membership_read(membership: TenantMembership, user: User) -> TenantMembershipRead:
+    permissions = membership.group_permissions.get("permissions", [])
+    return TenantMembershipRead(
+        id=membership.id,
+        tenant_id=membership.tenant_id,
+        user_id=user.id,
+        email=user.email,
+        display_name=user.display_name,
+        roles=membership.roles,
+        permissions=permissions if isinstance(permissions, list) else [],
+        created_at=membership.created_at,
+        updated_at=membership.updated_at,
+    )

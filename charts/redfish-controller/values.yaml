@@ -50,6 +50,7 @@ database:
     username: redfish
     passwordSecretName: ""
     passwordSecretKey: password
+    timescaleEnabled: false
 
 redis:
   internal:
@@ -66,10 +67,11 @@ persistence:
     size: 100Gi
 
 config:
-  environment: production
+  environment: development
   defaultScanConcurrency: "256"
   defaultScanTimeoutSeconds: "3"
   jobDispatchEnabled: "true"
   devHeaderAuthEnabled: "false"
+  redfishOperationExecutionEnabled: "false"
   eventIngestSecret: ""
   corsAllowedOrigins: "http://localhost:3000,http://127.0.0.1:3000"

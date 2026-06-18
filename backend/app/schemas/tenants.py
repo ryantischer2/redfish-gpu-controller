@@ -22,6 +22,26 @@ class TenantRead(OrmModel):
     updated_at: datetime
 
 
+class TenantMembershipCreate(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    display_name: str = Field(min_length=1, max_length=255)
+    roles: list[str] = Field(default_factory=lambda: ["viewer"])
+    permissions: list[str] = Field(default_factory=list)
+    is_active: bool = True
+
+
+class TenantMembershipRead(OrmModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    user_id: uuid.UUID
+    email: str
+    display_name: str
+    roles: list[str]
+    permissions: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
 class AuditLogRead(OrmModel):
     id: uuid.UUID
     tenant_id: uuid.UUID | None
@@ -35,4 +55,3 @@ class AuditLogRead(OrmModel):
     result: str
     ip_address: str | None
     created_at: datetime
-

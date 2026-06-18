@@ -4,7 +4,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import actor_user_id_dep, require_permission, session_dep, tenant_id_dep
+from app.api.deps import (
+    AuthContext,
+    actor_user_id_dep,
+    auth_context_dep,
+    has_permission,
+    require_permission,
+    session_dep,
+    tenant_id_dep,
+)
 from app.core.config import get_settings
 from app.models import Endpoint, EndpointGroup, Job
 from app.schemas.jobs import DiscoveryJobCreate, JobRead, OperationJobCreate, OperationJobPreview
@@ -16,6 +24,7 @@ from app.services.operation_confirmation import (
     token_fingerprint,
     verify_operation_confirmation_token,
 )
+from app.services.operation_safety import evaluate_operation_safety, operation_safety_payload
 from app.workers.tasks import discovery_scan
 
 router = APIRouter()
@@ -85,16 +94,50 @@ async def create_discovery_job(
 async def create_operation_job(
     payload: OperationJobCreate,
     _permission: None = Depends(require_permission("redfish:write")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> Job:
-    endpoints = await session.scalars(
+    await _audit_and_require_operation_permission(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        auth_context=auth_context,
+        payload=payload,
+    )
+    endpoint_result = await session.scalars(
         select(Endpoint).where(Endpoint.tenant_id == tenant_id, Endpoint.id.in_(payload.endpoint_ids))
     )
+    endpoints = list(endpoint_result)
     found_endpoint_ids = {endpoint.id for endpoint in endpoints}
     if found_endpoint_ids != set(payload.endpoint_ids):
+        await _audit_denied_operation(
+            session,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            payload=payload,
+            reason="one or more endpoints were not found in tenant",
+            details={
+                "requested_endpoint_ids": [str(endpoint_id) for endpoint_id in payload.endpoint_ids],
+                "found_endpoint_ids": [str(endpoint_id) for endpoint_id in sorted(found_endpoint_ids, key=str)],
+            },
+        )
+        await session.commit()
         raise HTTPException(status_code=404, detail="one or more endpoints were not found in tenant")
+
+    safety = evaluate_operation_safety(payload.operation, endpoints)
+    if not safety.allowed:
+        await _audit_denied_operation(
+            session,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            payload=payload,
+            reason="missing required capabilities",
+            details=operation_safety_payload(safety),
+        )
+        await session.commit()
+        raise HTTPException(status_code=400, detail=operation_safety_payload(safety))
 
     try:
         confirmation = verify_operation_confirmation_token(
@@ -106,12 +149,29 @@ async def create_operation_job(
             endpoint_ids=payload.endpoint_ids,
         )
     except InvalidOperationConfirmation as exc:
+        await _audit_denied_operation(
+            session,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            payload=payload,
+            reason=str(exc),
+            details={"operation": payload.operation, "endpoint_count": len(payload.endpoint_ids)},
+        )
+        await session.commit()
         raise HTTPException(
             status_code=400,
             detail=f"high-risk operation requires a valid confirmation token: {exc}",
         ) from exc
 
     safe_parameters = payload.model_dump(mode="json", exclude={"confirmation_token"})
+    mode = "execution-enabled" if get_settings().redfish_operation_execution_enabled else "advisory"
+    job_type = f"redfish.operation.{payload.operation}" if mode == "execution-enabled" else "redfish.operation.advisory"
+    safe_parameters["mode"] = mode
+    safe_parameters["policy"] = {
+        "advisory_only": mode == "advisory",
+        "execution_enabled": mode == "execution-enabled",
+        "capability_check": operation_safety_payload(safety),
+    }
     safe_parameters["confirmation"] = {
         "token_fingerprint": token_fingerprint(payload.confirmation_token or ""),
         "expires_at": confirmation.expires_at.isoformat(),
@@ -121,7 +181,7 @@ async def create_operation_job(
         session,
         tenant_id=tenant_id,
         actor_user_id=actor_user_id,
-        job_type=f"redfish.operation.{payload.operation}",
+        job_type=job_type,
         parameters=safe_parameters,
     )
     await session.flush()
@@ -144,16 +204,50 @@ async def create_operation_job(
 async def preview_operation_job(
     payload: OperationJobCreate,
     _permission: None = Depends(require_permission("redfish:write")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> OperationJobPreview:
-    endpoints = await session.scalars(
+    await _audit_and_require_operation_permission(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        auth_context=auth_context,
+        payload=payload,
+    )
+    endpoint_result = await session.scalars(
         select(Endpoint).where(Endpoint.tenant_id == tenant_id, Endpoint.id.in_(payload.endpoint_ids))
     )
+    endpoints = list(endpoint_result)
     found_endpoint_ids = {endpoint.id for endpoint in endpoints}
     if found_endpoint_ids != set(payload.endpoint_ids):
+        await _audit_denied_operation(
+            session,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            payload=payload,
+            reason="one or more endpoints were not found in tenant",
+            details={
+                "requested_endpoint_ids": [str(endpoint_id) for endpoint_id in payload.endpoint_ids],
+                "found_endpoint_ids": [str(endpoint_id) for endpoint_id in sorted(found_endpoint_ids, key=str)],
+            },
+        )
+        await session.commit()
         raise HTTPException(status_code=404, detail="one or more endpoints were not found in tenant")
+
+    safety = evaluate_operation_safety(payload.operation, endpoints)
+    if not safety.allowed:
+        await _audit_denied_operation(
+            session,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            payload=payload,
+            reason="missing required capabilities",
+            details=operation_safety_payload(safety),
+        )
+        await session.commit()
+        raise HTTPException(status_code=400, detail=operation_safety_payload(safety))
 
     settings = get_settings()
     token, expires_at = create_operation_confirmation_token(
@@ -166,15 +260,17 @@ async def preview_operation_job(
     preview = OperationJobPreview(
         operation=payload.operation,
         endpoint_ids=payload.endpoint_ids,
-        advisory_only=not settings.firmware_execution_enabled,
-        execution_enabled=settings.firmware_execution_enabled,
+        advisory_only=not settings.redfish_operation_execution_enabled,
+        execution_enabled=settings.redfish_operation_execution_enabled,
         confirmation_token=token,
         expires_at=expires_at,
         required_permissions=["redfish:write", f"redfish:operation:{payload.operation}"],
+        required_capabilities=safety.required_capabilities,
         policy={
             "requires_preview": True,
             "requires_confirmation": True,
-            "mode": "advisory" if not settings.firmware_execution_enabled else "execution-enabled",
+            "mode": "advisory" if not settings.redfish_operation_execution_enabled else "execution-enabled",
+            "capability_check": operation_safety_payload(safety),
         },
     )
     await record_audit(
@@ -195,3 +291,53 @@ async def preview_operation_job(
     )
     await session.commit()
     return preview
+
+
+async def _audit_denied_operation(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    payload: OperationJobCreate,
+    reason: str,
+    details: dict,
+) -> None:
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="job.operation.denied",
+        resource_type="operation",
+        resource_id=payload.operation,
+        sensitivity="high_risk",
+        after={
+            "operation": payload.operation,
+            "endpoint_ids": [str(endpoint_id) for endpoint_id in payload.endpoint_ids],
+            "reason": reason,
+            "details": details,
+        },
+        result="denied",
+    )
+
+
+async def _audit_and_require_operation_permission(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    auth_context: AuthContext,
+    payload: OperationJobCreate,
+) -> None:
+    operation = payload.operation
+    permission = f"redfish:operation:{operation}"
+    if not has_permission(auth_context.permissions, permission):
+        await _audit_denied_operation(
+            session,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            payload=payload,
+            reason=f"missing permission: {permission}",
+            details={"required_permission": permission},
+        )
+        await session.commit()
+        raise HTTPException(status_code=403, detail=f"missing permission: {permission}")

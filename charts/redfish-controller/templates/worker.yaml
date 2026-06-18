@@ -27,6 +27,8 @@ spec:
                 name: {{ include "redfish-controller.fullname" . }}-config
             - secretRef:
                 name: {{ include "redfish-controller.fullname" . }}-secrets
+          env:
+            {{- include "redfish-controller.databaseEnv" . | nindent 12 }}
           volumeMounts:
             - name: firmware
               mountPath: /var/lib/redfish-controller/firmware
@@ -66,6 +68,7 @@ spec:
                 name: {{ include "redfish-controller.fullname" . }}-config
             - secretRef:
                 name: {{ include "redfish-controller.fullname" . }}-secrets
+          env:
+            {{- include "redfish-controller.databaseEnv" . | nindent 12 }}
           resources:
             {{- toYaml .Values.scheduler.resources | nindent 12 }}
-

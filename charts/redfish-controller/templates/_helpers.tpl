@@ -13,12 +13,50 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
-{{- define "redfish-controller.databaseUrl" -}}
+{{- define "redfish-controller.databaseHost" -}}
 {{- if .Values.database.internal.enabled -}}
-postgresql+asyncpg://redfish:{{ .Values.secrets.databasePassword }}@{{ include "redfish-controller.fullname" . }}-timescaledb:5432/redfish
+{{ include "redfish-controller.fullname" . }}-timescaledb
 {{- else -}}
-postgresql+asyncpg://{{ .Values.database.external.username }}:{{ .Values.secrets.databasePassword }}@{{ .Values.database.external.host }}:{{ .Values.database.external.port }}/{{ .Values.database.external.database }}
+{{ .Values.database.external.host }}
 {{- end -}}
+{{- end -}}
+
+{{- define "redfish-controller.databaseName" -}}
+{{- if .Values.database.internal.enabled -}}redfish{{- else -}}{{ .Values.database.external.database }}{{- end -}}
+{{- end -}}
+
+{{- define "redfish-controller.databaseUsername" -}}
+{{- if .Values.database.internal.enabled -}}redfish{{- else -}}{{ .Values.database.external.username }}{{- end -}}
+{{- end -}}
+
+{{- define "redfish-controller.databasePasswordSecretName" -}}
+{{- if and (not .Values.database.internal.enabled) .Values.database.external.passwordSecretName -}}
+{{ .Values.database.external.passwordSecretName }}
+{{- else -}}
+{{ include "redfish-controller.fullname" . }}-secrets
+{{- end -}}
+{{- end -}}
+
+{{- define "redfish-controller.databasePasswordSecretKey" -}}
+{{- if and (not .Values.database.internal.enabled) .Values.database.external.passwordSecretName -}}
+{{ .Values.database.external.passwordSecretKey }}
+{{- else -}}
+DATABASE_PASSWORD
+{{- end -}}
+{{- end -}}
+
+{{- define "redfish-controller.databaseUrl" -}}
+postgresql+asyncpg://{{ include "redfish-controller.databaseUsername" . }}:$(DATABASE_PASSWORD)@{{ include "redfish-controller.databaseHost" . }}:{{ ternary 5432 .Values.database.external.port .Values.database.internal.enabled }}/{{ include "redfish-controller.databaseName" . }}
+{{- end -}}
+
+{{- define "redfish-controller.databaseEnv" -}}
+- name: DATABASE_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "redfish-controller.databasePasswordSecretName" . | quote }}
+      key: {{ include "redfish-controller.databasePasswordSecretKey" . | quote }}
+- name: DATABASE_URL
+  value: {{ include "redfish-controller.databaseUrl" . | quote }}
 {{- end -}}
 
 {{- define "redfish-controller.redisUrl" -}}
@@ -26,5 +64,27 @@ postgresql+asyncpg://{{ .Values.database.external.username }}:{{ .Values.secrets
 redis://{{ include "redfish-controller.fullname" . }}-redis:6379/0
 {{- else -}}
 {{ .Values.redis.external.url }}
+{{- end -}}
+{{- end -}}
+
+{{- define "redfish-controller.validate" -}}
+{{- if eq .Values.config.environment "production" -}}
+{{- $weakJwt := list "" "change-me" "change-me-in-production" -}}
+{{- $weakCredential := list "" "change-me" "change-me-with-32-plus-random-chars" "dev-only-unsafe-master-key-change-me" -}}
+{{- if has .Values.secrets.jwtSecret $weakJwt -}}
+{{- fail "production requires a non-placeholder secrets.jwtSecret" -}}
+{{- end -}}
+{{- if has .Values.secrets.credentialMasterKey $weakCredential -}}
+{{- fail "production requires a non-placeholder secrets.credentialMasterKey" -}}
+{{- end -}}
+{{- if not .Values.secrets.platformAdminToken -}}
+{{- fail "production requires secrets.platformAdminToken" -}}
+{{- end -}}
+{{- if and (not .Values.database.internal.enabled) (not .Values.database.external.timescaleEnabled) -}}
+{{- fail "external production database requires database.external.timescaleEnabled=true because migrations use TimescaleDB hypertables" -}}
+{{- end -}}
+{{- if and (not .Values.database.internal.enabled) (not .Values.database.external.passwordSecretName) (eq .Values.secrets.databasePassword "redfish") -}}
+{{- fail "production external database requires database.external.passwordSecretName or a non-placeholder secrets.databasePassword" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
