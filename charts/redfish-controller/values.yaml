@@ -1,0 +1,69 @@
+global:
+  imagePullPolicy: IfNotPresent
+
+api:
+  image: redfish-controller-api:0.1.0
+  replicas: 2
+  resources: {}
+
+frontend:
+  image: redfish-controller-frontend:0.1.0
+  replicas: 2
+  resources: {}
+
+worker:
+  image: redfish-controller-api:0.1.0
+  replicas: 2
+  resources: {}
+
+scheduler:
+  image: redfish-controller-api:0.1.0
+  replicas: 1
+  resources: {}
+
+ingress:
+  enabled: false
+  className: ""
+  host: redfish-controller.local
+  tls:
+    enabled: false
+    secretName: redfish-controller-tls
+
+secrets:
+  jwtSecret: change-me
+  credentialMasterKey: change-me-with-32-plus-random-chars
+  databasePassword: redfish
+  redisPassword: ""
+
+database:
+  internal:
+    enabled: true
+    image: timescale/timescaledb:latest-pg16
+    storageClassName: ""
+    size: 50Gi
+  external:
+    host: ""
+    port: 5432
+    database: redfish
+    username: redfish
+    passwordSecretName: ""
+    passwordSecretKey: password
+
+redis:
+  internal:
+    enabled: true
+    image: redis:7-alpine
+  external:
+    url: ""
+
+persistence:
+  firmware:
+    enabled: true
+    storageClassName: ""
+    size: 100Gi
+
+config:
+  environment: production
+  defaultScanConcurrency: "256"
+  defaultScanTimeoutSeconds: "3"
+

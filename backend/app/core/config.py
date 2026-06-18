@@ -1,0 +1,38 @@
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    app_name: str = "Redfish Controller"
+    environment: str = "development"
+    database_url: str = Field(
+        "postgresql+asyncpg://redfish:redfish@localhost:5432/redfish",
+        validation_alias="DATABASE_URL",
+    )
+    redis_url: str = Field("redis://localhost:6379/0", validation_alias="REDIS_URL")
+    jwt_secret: str = Field("change-me-in-production", validation_alias="JWT_SECRET")
+    credential_master_key: str = Field(
+        "dev-only-unsafe-master-key-change-me",
+        validation_alias="CREDENTIAL_MASTER_KEY",
+    )
+    firmware_storage_path: str = Field(
+        "/var/lib/redfish-controller/firmware",
+        validation_alias="FIRMWARE_STORAGE_PATH",
+    )
+    default_scan_concurrency: int = 128
+    default_scan_timeout_seconds: float = 3.0
+    agent_enabled: bool = Field(True, validation_alias="AGENT_ENABLED")
+    explorer_enabled: bool = Field(True, validation_alias="EXPLORER_ENABLED")
+    firmware_execution_enabled: bool = Field(False, validation_alias="FIRMWARE_EXECUTION_ENABLED")
+    dashboard_builder_enabled: bool = Field(True, validation_alias="DASHBOARD_BUILDER_ENABLED")
+    explorer_max_depth: int = Field(8, validation_alias="EXPLORER_MAX_DEPTH")
+    explorer_max_resources: int = Field(2000, validation_alias="EXPLORER_MAX_RESOURCES")
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

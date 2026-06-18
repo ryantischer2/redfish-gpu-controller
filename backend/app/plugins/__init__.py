@@ -1,0 +1,2 @@
+"""Redfish vendor plugins."""
+

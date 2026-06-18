@@ -1,0 +1,105 @@
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agent.planner import plan_user_message
+from app.agent.tool_schemas import (
+    AgentMessageRequest,
+    AgentPlanResponse,
+    CreateDashboardDraftRequest,
+    CreateFirmwareUpdatePlanRequest,
+)
+from app.api.deps import actor_user_id_dep, session_dep, tenant_id_dep
+from app.core.config import get_settings
+from app.models import DashboardDefinition, FirmwareUpdatePlan
+from app.services.audit import record_audit
+from app.services.dashboard_service import DashboardValidationError, create_dashboard_draft
+from app.services.firmware_planner import create_firmware_plan
+
+router = APIRouter()
+
+
+@router.post("/agent/plan", response_model=AgentPlanResponse)
+async def create_agent_plan(payload: AgentMessageRequest) -> AgentPlanResponse:
+    if not get_settings().agent_enabled:
+        raise HTTPException(status_code=403, detail="agent is disabled")
+    return plan_user_message(payload.message)
+
+
+@router.post("/firmware/plans")
+async def create_firmware_update_plan(
+    payload: CreateFirmwareUpdatePlanRequest,
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    session: AsyncSession = Depends(session_dep),
+) -> dict:
+    plan = await create_firmware_plan(
+        session,
+        tenant_id=tenant_id,
+        requested_by_user_id=actor_user_id,
+        request=payload,
+    )
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="firmware.plan.create",
+        resource_type="firmware_update_plan",
+        resource_id=str(plan.id),
+        sensitivity="high_risk",
+        after={"request": payload.model_dump(mode="json"), "policy": plan.risk_summary},
+    )
+    await session.commit()
+    await session.refresh(plan)
+    return _plan_response(plan)
+
+
+@router.post("/dashboards/drafts")
+async def create_dashboard_definition_draft(
+    payload: CreateDashboardDraftRequest,
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    session: AsyncSession = Depends(session_dep),
+) -> dict:
+    if not get_settings().dashboard_builder_enabled:
+        raise HTTPException(status_code=403, detail="dashboard builder is disabled")
+    try:
+        definition = create_dashboard_draft(payload.user_request, payload.owner, payload.visibility)
+    except DashboardValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    dashboard = DashboardDefinition(
+        tenant_id=tenant_id,
+        owner_user_id=actor_user_id,
+        name=definition["name"],
+        visibility=payload.visibility,
+        definition=definition,
+        is_draft=True,
+    )
+    session.add(dashboard)
+    await session.flush()
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="dashboard.draft.create",
+        resource_type="dashboard_definition",
+        resource_id=str(dashboard.id),
+        after={"definition": definition},
+    )
+    await session.commit()
+    return {"id": dashboard.id, "definition": definition, "validation": {"ok": True}}
+
+
+def _plan_response(plan: FirmwareUpdatePlan) -> dict:
+    return {
+        "id": plan.id,
+        "status": plan.status,
+        "component_class": plan.component_class,
+        "target_version": plan.target_version,
+        "target_device_ids": plan.target_device_ids,
+        "apply_time": plan.apply_time,
+        "approval_required": plan.approval_required,
+        "risk_summary": plan.risk_summary,
+    }
+

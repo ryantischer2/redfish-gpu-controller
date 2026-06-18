@@ -1,0 +1,51 @@
+# Redfish Controller
+
+A multi-tenant production web application for centrally managing Redfish endpoints across vendors, including NVIDIA DGX/GPU systems exposed through Redfish/OEM resources.
+
+## What Is Included
+
+- FastAPI backend with tenant-scoped models, endpoint/group/credential/job APIs, audit logging, WebSocket placeholder, and Redfish discovery services.
+- Safe agent scaffolding with deterministic tool registry, planner, firmware policy draft flow, dashboard DSL validation, Redfish graph explorer, and NVIDIA GPU plugin normalization.
+- Next.js frontend shell for endpoint operations, groups, credentials, discovery, firmware, and bulk actions.
+- Celery worker scaffold for subnet discovery jobs.
+- Alembic schema with TimescaleDB hypertables for telemetry and events.
+- Helm chart with API, frontend, worker, scheduler, Redis, TimescaleDB, firmware PVC, ingress, secrets, and migration hook.
+
+## Local Backend
+
+```bash
+cd backend
+pip install -e .
+uvicorn app.main:app --reload
+```
+
+The backend expects PostgreSQL/TimescaleDB and Redis for full operation. Configure:
+
+```bash
+DATABASE_URL=postgresql+asyncpg://redfish:redfish@localhost:5432/redfish
+REDIS_URL=redis://localhost:6379/0
+CREDENTIAL_MASTER_KEY=replace-with-random-secret
+JWT_SECRET=replace-with-random-secret
+```
+
+## Local Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Without `NEXT_PUBLIC_DEMO_TENANT_ID`, the UI renders demo data. Set `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_DEMO_TENANT_ID` to point it at the API.
+
+## Kubernetes
+
+```bash
+helm install redfish-controller ./charts/redfish-controller
+```
+
+Use `values.yaml` to switch to external PostgreSQL/TimescaleDB or Redis, configure ingress/TLS, storage classes, replicas, and secrets.
+
+## Development Loop
+
+See [docs/development-loop.md](docs/development-loop.md) for the multi-agent review loop covering architecture, security, Redfish safety, maintainability, tests, and frontend workflow checks.

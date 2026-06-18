@@ -1,0 +1,7 @@
+apiVersion: v2
+name: redfish-controller
+description: Kubernetes-first multi-tenant Redfish controller
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+
