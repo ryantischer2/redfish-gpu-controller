@@ -1,24 +1,43 @@
 "use client";
 
 import { useActionState } from "react";
-import { Bot, DatabaseZap, FileUp, KeyRound, PlayCircle, ScrollText } from "lucide-react";
+import { Bot, DatabaseZap, FileUp, KeyRound, PlayCircle, ScrollText, ShieldCheck, Zap } from "lucide-react";
 import {
   createCredentialCandidate,
   createManualEndpoint,
   importEndpointCsv,
-  queueSubnetDiscovery
+  previewRedfishOperationAction,
+  queueSubnetDiscovery,
+  submitRedfishOperationAction
 } from "./actions";
-import type { WorkflowActionState } from "./actions";
-import type { Group } from "@/lib/api";
+import type { OperationActionState, WorkflowActionState } from "./actions";
+import type { Endpoint, Group, RedfishOperationName } from "@/lib/api";
 
 type WorkflowFormsProps = {
   groups: Group[];
+  endpoints: Endpoint[];
 };
 
 const initialWorkflowActionState: WorkflowActionState = {
   status: "idle",
   message: ""
 };
+
+const initialOperationActionState: OperationActionState = {
+  status: "idle",
+  message: ""
+};
+
+const operationOptions: { value: RedfishOperationName; label: string }[] = [
+  { value: "reset", label: "Reset" },
+  { value: "power_on", label: "Power on" },
+  { value: "power_off", label: "Power off" },
+  { value: "power_cycle", label: "Power cycle" },
+  { value: "boot_override", label: "Boot override" },
+  { value: "bios_settings", label: "BIOS settings" },
+  { value: "virtual_media_attach", label: "Attach virtual media" },
+  { value: "virtual_media_detach", label: "Detach virtual media" }
+];
 
 function FormStatus({ message, status }: { message: string; status: string }) {
   if (!message) {
@@ -32,7 +51,7 @@ function FormStatus({ message, status }: { message: string; status: string }) {
   );
 }
 
-export function WorkflowForms({ groups }: WorkflowFormsProps) {
+export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
   const [endpointState, endpointAction, endpointPending] = useActionState(
     createManualEndpoint,
     initialWorkflowActionState
@@ -46,9 +65,96 @@ export function WorkflowForms({ groups }: WorkflowFormsProps) {
     initialWorkflowActionState
   );
   const [csvState, csvAction, csvPending] = useActionState(importEndpointCsv, initialWorkflowActionState);
+  const [operationPreviewState, operationPreviewAction, operationPreviewPending] = useActionState(
+    previewRedfishOperationAction,
+    initialOperationActionState
+  );
+  const [operationSubmitState, operationSubmitAction, operationSubmitPending] = useActionState(
+    submitRedfishOperationAction,
+    initialOperationActionState
+  );
+  const preview = operationPreviewState.preview;
 
   return (
     <section className="forms" aria-label="Primary workflows">
+      <form className="form-block operation-block" action={operationPreviewAction}>
+        <div className="operation-heading">
+          <div>
+            <h3>Redfish Operation Preview</h3>
+            <span className="subtle">Preview first; submit remains advisory unless execution is explicitly enabled.</span>
+          </div>
+          <ShieldCheck size={18} />
+        </div>
+        <div className="operation-grid">
+          <div className="field">
+            <label htmlFor="operation">Operation</label>
+            <select id="operation" name="operation" defaultValue={preview?.operation ?? "reset"}>
+              {operationOptions.map((operation) => (
+                <option key={operation.value} value={operation.value}>
+                  {operation.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="boot-target">Boot target</label>
+            <input id="boot-target" name="boot_target" placeholder="Pxe, Hdd, UefiTarget" />
+          </div>
+          <div className="field">
+            <label htmlFor="virtual-media-image">Media image</label>
+            <input id="virtual-media-image" name="virtual_media_image" placeholder="https://repo/image.iso" />
+          </div>
+          <div className="field">
+            <label htmlFor="bios-attribute-name">BIOS attribute</label>
+            <input id="bios-attribute-name" name="bios_attribute_name" placeholder="ProcTurboMode" />
+          </div>
+          <div className="field">
+            <label htmlFor="bios-attribute-value">BIOS value</label>
+            <input id="bios-attribute-value" name="bios_attribute_value" placeholder="Enabled" />
+          </div>
+        </div>
+        <div className="endpoint-picker" aria-label="Operation target endpoints">
+          {endpoints.slice(0, 12).map((endpoint) => (
+            <label className="check-row" key={endpoint.id}>
+              <input
+                type="checkbox"
+                name="endpoint_ids"
+                value={endpoint.id}
+                defaultChecked={preview?.endpoint_ids.includes(endpoint.id) ?? false}
+              />
+              <span>
+                <strong>{endpoint.hostname}</strong>
+                <span className="subtle">
+                  {endpoint.status} · {endpoint.vendor ?? "Unknown"} · {endpoint.address}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <button className="button primary" title="Preview Redfish operation" disabled={operationPreviewPending}>
+          <Zap size={16} /> {operationPreviewPending ? "Previewing" : "Preview Operation"}
+        </button>
+        <FormStatus message={operationPreviewState.message} status={operationPreviewState.status} />
+        {preview ? <OperationPreviewSummary endpoints={endpoints} state={operationPreviewState} /> : null}
+      </form>
+
+      {preview ? (
+        <form className="form-block operation-submit-block" action={operationSubmitAction}>
+          <h3>Submit Previewed Operation</h3>
+          <input type="hidden" name="operation" value={preview.operation} />
+          <input type="hidden" name="confirmation_token" value={preview.confirmation_token} />
+          <input type="hidden" name="parameters_json" value={operationPreviewState.parameterJson ?? "{}"} />
+          <input type="hidden" name="advisory_only" value={String(preview.advisory_only)} />
+          {preview.endpoint_ids.map((endpointId) => (
+            <input key={endpointId} type="hidden" name="endpoint_ids" value={endpointId} />
+          ))}
+          <button className="button primary" title="Submit previewed operation" disabled={operationSubmitPending}>
+            <ShieldCheck size={16} /> {operationSubmitPending ? "Submitting" : "Submit Preview"}
+          </button>
+          <FormStatus message={operationSubmitState.message} status={operationSubmitState.status} />
+        </form>
+      ) : null}
+
       <form className="form-block" action={endpointAction}>
         <h3>Manual Endpoint</h3>
         <div className="field">
@@ -158,5 +264,52 @@ export function WorkflowForms({ groups }: WorkflowFormsProps) {
         </button>
       </div>
     </section>
+  );
+}
+
+function OperationPreviewSummary({ endpoints, state }: { endpoints: Endpoint[]; state: OperationActionState }) {
+  const preview = state.preview;
+  if (!preview) {
+    return null;
+  }
+  const capabilityCheck = preview.policy.capability_check;
+  const blockers = capabilityCheck?.blocked ?? {};
+  const blockedEntries = Object.entries(blockers);
+  const endpointNameById = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint.hostname]));
+
+  return (
+    <div className="operation-preview" aria-live="polite">
+      <div className="preview-row">
+        <strong>{preview.advisory_only ? "Advisory mode" : "Execution mode"}</strong>
+        <span className="subtle">
+          {preview.endpoint_ids.length} endpoint{preview.endpoint_ids.length === 1 ? "" : "s"} · expires{" "}
+          {new Date(preview.expires_at).toLocaleTimeString()}
+        </span>
+      </div>
+      <div className="chips">
+        {preview.required_permissions.map((permission) => (
+          <span className="chip" key={permission}>
+            {permission}
+          </span>
+        ))}
+        {preview.required_capabilities.map((capability) => (
+          <span className="chip" key={capability}>
+            capability: {capability}
+          </span>
+        ))}
+      </div>
+      {blockedEntries.length > 0 ? (
+        <div className="preview-blockers">
+          <strong>Blocked by capability evidence</strong>
+          {blockedEntries.slice(0, 6).map(([endpointId, missing]) => (
+            <span className="subtle" key={endpointId}>
+              {endpointNameById.get(endpointId) ?? endpointId}: missing {missing.join(", ")}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <span className="subtle">No capability blockers returned by preview.</span>
+      )}
+    </div>
   );
 }

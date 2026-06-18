@@ -1,11 +1,25 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiPostForm, apiPostJson, hasLiveTenant, type Job } from "@/lib/api";
+import {
+  apiPostForm,
+  apiPostJson,
+  hasLiveTenant,
+  previewRedfishOperation,
+  submitRedfishOperation,
+  type Job,
+  type RedfishOperationName,
+  type RedfishOperationPreview
+} from "@/lib/api";
 
 export type WorkflowActionState = {
   status: "idle" | "success" | "error";
   message: string;
+};
+
+export type OperationActionState = WorkflowActionState & {
+  preview?: RedfishOperationPreview;
+  parameterJson?: string;
 };
 
 type CsvImportResult = {
@@ -39,6 +53,47 @@ function csvNumbers(raw: string, fallback: number[]): number[] {
     .map((item) => Number.parseInt(item, 10))
     .filter((item) => Number.isInteger(item) && item > 0 && item <= 65535);
   return parsed.length > 0 ? parsed : fallback;
+}
+
+function formValues(formData: FormData, key: string): string[] {
+  return formData
+    .getAll(key)
+    .map((field) => (typeof field === "string" ? field.trim() : ""))
+    .filter(Boolean);
+}
+
+function redfishOperationValue(raw: string): RedfishOperationName | null {
+  const allowed: RedfishOperationName[] = [
+    "power_on",
+    "power_off",
+    "power_cycle",
+    "reset",
+    "boot_override",
+    "bios_settings",
+    "virtual_media_attach",
+    "virtual_media_detach"
+  ];
+  if (allowed.includes(raw as RedfishOperationName)) {
+    return raw as RedfishOperationName;
+  }
+  return null;
+}
+
+function operationParameters(formData: FormData, operation: RedfishOperationName): Record<string, unknown> {
+  if (operation === "boot_override") {
+    const target = value(formData, "boot_target");
+    return target ? { target, enabled: "Once" } : {};
+  }
+  if (operation === "bios_settings") {
+    const name = value(formData, "bios_attribute_name");
+    const attributeValue = value(formData, "bios_attribute_value");
+    return name && attributeValue ? { attributes: { [name]: attributeValue } } : {};
+  }
+  if (operation === "virtual_media_attach") {
+    const image = value(formData, "virtual_media_image");
+    return image ? { image } : {};
+  }
+  return {};
 }
 
 function errorState(error: unknown): WorkflowActionState {
@@ -169,5 +224,136 @@ export async function importEndpointCsv(
     };
   } catch (error) {
     return errorState(error);
+  }
+}
+
+export async function previewRedfishOperationAction(
+  _previousState: OperationActionState,
+  formData: FormData
+): Promise<OperationActionState> {
+  const endpointIds = formValues(formData, "endpoint_ids");
+  const operation = redfishOperationValue(value(formData, "operation"));
+
+  if (!operation) {
+    return { status: "error", message: "Choose a supported Redfish operation." };
+  }
+
+  const parameters = operationParameters(formData, operation);
+  const parameterJson = JSON.stringify(parameters);
+
+  if (endpointIds.length === 0) {
+    return { status: "error", message: "Select at least one endpoint before previewing." };
+  }
+
+  if (!hasLiveTenant) {
+    return {
+      status: "success",
+      message: `Demo preview ready for ${endpointIds.length} endpoint${endpointIds.length === 1 ? "" : "s"}.`,
+      parameterJson,
+      preview: {
+        operation,
+        endpoint_ids: endpointIds,
+        advisory_only: true,
+        execution_enabled: false,
+        confirmation_token: "demo-token-hidden",
+        expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+        required_permissions: ["redfish:write", `redfish:operation:${operation}`],
+        required_capabilities: requiredCapabilities(operation),
+        policy: {
+          requires_preview: true,
+          requires_confirmation: true,
+          mode: "advisory",
+          capability_check: {
+            allowed: true,
+            required_capabilities: requiredCapabilities(operation),
+            blocked: {}
+          }
+        }
+      }
+    };
+  }
+
+  try {
+    const preview = await previewRedfishOperation({
+      operation,
+      endpoint_ids: endpointIds,
+      parameters
+    });
+    return {
+      status: "success",
+      message: preview?.advisory_only
+        ? "Preview complete. This operation will be recorded as advisory only."
+        : "Preview complete. Confirmation is ready for submit.",
+      parameterJson,
+      preview: preview ?? undefined
+    };
+  } catch (error) {
+    return errorState(error);
+  }
+}
+
+export async function submitRedfishOperationAction(
+  previousState: OperationActionState,
+  formData: FormData
+): Promise<OperationActionState> {
+  const endpointIds = formValues(formData, "endpoint_ids");
+  const operation = redfishOperationValue(value(formData, "operation"));
+  const confirmationToken = value(formData, "confirmation_token");
+  const parameterJson = value(formData, "parameters_json") || previousState.parameterJson || "{}";
+  const advisoryOnly = value(formData, "advisory_only") === "true";
+
+  if (!operation) {
+    return { status: "error", message: "Choose a supported Redfish operation.", preview: previousState.preview };
+  }
+
+  const parameters = parseParameterJson(parameterJson);
+
+  if (!confirmationToken || endpointIds.length === 0) {
+    return { status: "error", message: "Preview the operation before submitting.", preview: previousState.preview };
+  }
+
+  if (!hasLiveTenant) {
+    return {
+      status: "success",
+      message: `Demo operation submitted in advisory mode for ${endpointIds.length} endpoint${
+        endpointIds.length === 1 ? "" : "s"
+      }.`,
+      parameterJson
+    };
+  }
+
+  try {
+    const job = await submitRedfishOperation({
+      operation,
+      endpoint_ids: endpointIds,
+      parameters,
+      confirmation_token: confirmationToken
+    });
+    revalidatePath("/");
+    return {
+      status: "success",
+      message: advisoryOnly
+        ? `Advisory record created: ${job?.id ?? "created"}. No Redfish write dispatched.`
+        : `Operation job queued: ${job?.id ?? "created"}.`,
+      parameterJson
+    };
+  } catch (error) {
+    return { ...errorState(error), preview: previousState.preview, parameterJson };
+  }
+}
+
+function requiredCapabilities(operation: RedfishOperationName): string[] {
+  if (operation === "virtual_media_attach" || operation === "virtual_media_detach") {
+    return ["managers"];
+  }
+  return ["systems"];
+}
+
+function parseParameterJson(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
   }
 }

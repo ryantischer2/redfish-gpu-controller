@@ -416,7 +416,7 @@ export default async function Home() {
                       <span className="subtle">
                         {approval.severity} · {approval.affectedEndpoints} endpoints
                       </span>
-                      <code>{approval.requiredConfirmation}</code>
+                      <span className="subtle">{approval.requiredConfirmation}</span>
                     </div>
                     ))
                   )}
@@ -454,7 +454,7 @@ export default async function Home() {
             </div>
           </section>
 
-          <WorkflowForms groups={groups} />
+          <WorkflowForms groups={groups} endpoints={endpoints} />
         </div>
       </section>
     </main>

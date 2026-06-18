@@ -351,6 +351,70 @@ th {
   font-size: 15px;
 }
 
+.operation-block {
+  grid-column: 1 / -1;
+}
+
+.operation-submit-block {
+  border-color: #9db4d7;
+}
+
+.operation-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.operation-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.endpoint-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.check-row {
+  min-height: 54px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.check-row input {
+  width: auto;
+  min-height: auto;
+  margin-top: 3px;
+}
+
+.check-row span {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.operation-preview {
+  border: 1px solid #bfd0e8;
+  border-radius: 6px;
+  background: #f8fbff;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.preview-row,
+.preview-blockers {
+  display: grid;
+  gap: 4px;
+}
+
 .field {
   display: grid;
   gap: 5px;
@@ -382,6 +446,8 @@ th {
   }
 
   .grid,
+  .operation-grid,
+  .endpoint-picker,
   .forms,
   .status-grid {
     grid-template-columns: 1fr;

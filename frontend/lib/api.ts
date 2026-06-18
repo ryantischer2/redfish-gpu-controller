@@ -37,6 +37,37 @@ export type Job = {
   created_at: string;
 };
 
+export type RedfishOperationName =
+  | "power_on"
+  | "power_off"
+  | "power_cycle"
+  | "reset"
+  | "boot_override"
+  | "bios_settings"
+  | "virtual_media_attach"
+  | "virtual_media_detach";
+
+export type RedfishOperationPreview = {
+  operation: RedfishOperationName;
+  endpoint_ids: string[];
+  advisory_only: boolean;
+  execution_enabled: boolean;
+  confirmation_token: string;
+  expires_at: string;
+  required_permissions: string[];
+  required_capabilities: string[];
+  policy: {
+    requires_preview?: boolean;
+    requires_confirmation?: boolean;
+    mode?: string;
+    capability_check?: {
+      allowed: boolean;
+      required_capabilities: string[];
+      blocked: Record<string, string[]>;
+    };
+  };
+};
+
 export type AgentSession = {
   prompt: string;
   response: string;
@@ -163,7 +194,7 @@ export async function apiPostJson<T>(path: string, payload: Record<string, unkno
   });
 
   if (!response.ok) {
-    throw new Error(`API request failed: ${response.status}`);
+    throw new Error(await apiErrorMessage(response));
   }
 
   return response.json();
@@ -182,10 +213,53 @@ export async function apiPostForm<T>(path: string, body: FormData): Promise<T | 
   });
 
   if (!response.ok) {
-    throw new Error(`API request failed: ${response.status}`);
+    throw new Error(await apiErrorMessage(response));
   }
 
   return response.json();
+}
+
+async function apiErrorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") {
+      return body.detail;
+    }
+    if (body.detail && typeof body.detail === "object") {
+      return operationDetailMessage(body.detail as Record<string, unknown>);
+    }
+  } catch {
+    // Keep the status fallback below.
+  }
+  return `API request failed: ${response.status}`;
+}
+
+function operationDetailMessage(detail: Record<string, unknown>): string {
+  const blocked = detail.blocked;
+  const requiredCapabilities = detail.required_capabilities;
+  if (blocked && typeof blocked === "object") {
+    const blockedCount = Object.keys(blocked).length;
+    const capabilities = Array.isArray(requiredCapabilities) ? requiredCapabilities.join(", ") : "required capability";
+    return `Operation blocked: ${blockedCount} endpoint${blockedCount === 1 ? "" : "s"} missing ${capabilities}.`;
+  }
+  return JSON.stringify(detail);
+}
+
+export async function previewRedfishOperation(payload: {
+  operation: RedfishOperationName;
+  endpoint_ids: string[];
+  parameters: Record<string, unknown>;
+}): Promise<RedfishOperationPreview | null> {
+  return apiPostJson<RedfishOperationPreview>("/api/v1/jobs/operations/preview", payload);
+}
+
+export async function submitRedfishOperation(payload: {
+  operation: RedfishOperationName;
+  endpoint_ids: string[];
+  parameters: Record<string, unknown>;
+  confirmation_token: string;
+}): Promise<Job | null> {
+  return apiPostJson<Job>("/api/v1/jobs/operations", payload);
 }
 
 export async function loadControllerState() {
@@ -346,7 +420,7 @@ const demoApprovals: ApprovalRequest[] = [
     subject: "Firmware plan fw-plan-1",
     severity: "high_risk",
     affectedEndpoints: 42,
-    requiredConfirmation: "confirm:firmware_update:42"
+    requiredConfirmation: "Preview and confirmation required"
   }
 ];
 
