@@ -1,6 +1,6 @@
 """operation confirmation token consumption
 
-Revision ID: 0003_operation_confirmation_tokens
+Revision ID: 0003_op_confirm_tokens
 Revises: 0002_agent_redfish_graph
 Create Date: 2026-06-18
 """
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0003_operation_confirmation_tokens"
+revision: str = "0003_op_confirm_tokens"
 down_revision: str | None = "0002_agent_redfish_graph"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
