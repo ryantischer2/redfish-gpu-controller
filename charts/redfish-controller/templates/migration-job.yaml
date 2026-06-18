@@ -6,7 +6,7 @@ metadata:
     {{- include "redfish-controller.labels" . | nindent 4 }}
     app.kubernetes.io/component: migration
   annotations:
-    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   template:
@@ -20,7 +20,24 @@ spec:
         - name: migrate
           image: {{ .Values.api.image }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
-          command: ["alembic", "upgrade", "head"]
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              python - <<'PY'
+              import socket
+              import time
+              host = "{{ include "redfish-controller.fullname" . }}-timescaledb"
+              for _ in range(120):
+                  try:
+                      with socket.create_connection((host, 5432), timeout=2):
+                          break
+                  except OSError:
+                      time.sleep(2)
+              else:
+                  raise SystemExit("database did not become reachable")
+              PY
+              alembic upgrade head
           envFrom:
             - configMapRef:
                 name: {{ include "redfish-controller.fullname" . }}-config

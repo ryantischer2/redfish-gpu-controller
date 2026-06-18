@@ -34,12 +34,15 @@ async def create_firmware_update_plan(
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> dict:
-    plan = await create_firmware_plan(
-        session,
-        tenant_id=tenant_id,
-        requested_by_user_id=actor_user_id,
-        request=payload,
-    )
+    try:
+        plan = await create_firmware_plan(
+            session,
+            tenant_id=tenant_id,
+            requested_by_user_id=actor_user_id,
+            request=payload,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await record_audit(
         session,
         tenant_id=tenant_id,
@@ -102,4 +105,3 @@ def _plan_response(plan: FirmwareUpdatePlan) -> dict:
         "approval_required": plan.approval_required,
         "risk_summary": plan.risk_summary,
     }
-

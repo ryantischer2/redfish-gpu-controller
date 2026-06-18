@@ -46,6 +46,34 @@ helm install redfish-controller ./charts/redfish-controller
 
 Use `values.yaml` to switch to external PostgreSQL/TimescaleDB or Redis, configure ingress/TLS, storage classes, replicas, and secrets.
 
+For local Kind testing, use the repo script:
+
+```bash
+./scripts/kind-dev.sh
+```
+
+The script creates or reuses a Kind cluster named `redfish-dev`, builds the API and frontend images, loads them into Kind, and installs the chart with `charts/redfish-controller/values-kind.yaml`.
+
+To test against live API data instead of frontend demo data:
+
+```bash
+kubectl -n redfish-controller port-forward svc/redfish-redfish-controller-api 8000:8000
+curl -s -X POST http://localhost:8000/api/v1/tenants \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Test Tenant","slug":"test"}'
+TENANT_ID=<returned-id> ./scripts/kind-dev.sh
+```
+
+External database deployments must use TimescaleDB with permission to create the `timescaledb` extension and hypertables. Plain PostgreSQL is not sufficient for the metrics store migrations.
+
+Production installs must provide strong secrets and real auth integration:
+
+```bash
+helm upgrade --install redfish-controller ./charts/redfish-controller \
+  --set secrets.jwtSecret="$(openssl rand -hex 32)" \
+  --set secrets.credentialMasterKey="$(openssl rand -hex 32)"
+```
+
 ## Development Loop
 
 See [docs/development-loop.md](docs/development-loop.md) for the multi-agent review loop covering architecture, security, Redfish safety, maintainability, tests, and frontend workflow checks.

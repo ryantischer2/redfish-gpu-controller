@@ -5,10 +5,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import actor_user_id_dep, session_dep, tenant_id_dep
-from app.models import Endpoint, Job
+from app.core.config import get_settings
+from app.models import Endpoint, EndpointGroup, Job
 from app.schemas.jobs import DiscoveryJobCreate, JobRead, OperationJobCreate
 from app.services.audit import record_audit
 from app.services.jobs import create_job
+from app.workers.tasks import discovery_scan
 
 router = APIRouter()
 
@@ -32,6 +34,17 @@ async def create_discovery_job(
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> Job:
+    settings = get_settings()
+    if payload.assign_group_ids:
+        groups = await session.scalars(
+            select(EndpointGroup).where(
+                EndpointGroup.tenant_id == tenant_id,
+                EndpointGroup.id.in_(payload.assign_group_ids),
+            )
+        )
+        if {group.id for group in groups} != set(payload.assign_group_ids):
+            raise HTTPException(status_code=404, detail="one or more groups were not found in tenant")
+
     job = await create_job(
         session,
         tenant_id=tenant_id,
@@ -51,6 +64,13 @@ async def create_discovery_job(
     )
     await session.commit()
     await session.refresh(job)
+    if settings.job_dispatch_enabled:
+        try:
+            discovery_scan.delay(str(job.id))
+        except Exception as exc:  # Celery brokers are optional for local smoke tests.
+            job.error = f"dispatch failed: {exc.__class__.__name__}"
+            await session.commit()
+            await session.refresh(job)
     return job
 
 
@@ -72,7 +92,7 @@ async def create_operation_job(
     if payload.confirmation_token != expected_confirmation:
         raise HTTPException(
             status_code=400,
-            detail=f"high-risk operation requires confirmation token {expected_confirmation!r}",
+            detail="high-risk operation requires a valid confirmation token",
         )
 
     job = await create_job(

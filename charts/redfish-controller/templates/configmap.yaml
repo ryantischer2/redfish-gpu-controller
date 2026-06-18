@@ -8,4 +8,9 @@ data:
   ENVIRONMENT: {{ .Values.config.environment | quote }}
   DEFAULT_SCAN_CONCURRENCY: {{ .Values.config.defaultScanConcurrency | quote }}
   DEFAULT_SCAN_TIMEOUT_SECONDS: {{ .Values.config.defaultScanTimeoutSeconds | quote }}
+  JOB_DISPATCH_ENABLED: {{ .Values.config.jobDispatchEnabled | quote }}
+  DEV_HEADER_AUTH_ENABLED: {{ .Values.config.devHeaderAuthEnabled | quote }}
   FIRMWARE_STORAGE_PATH: "/var/lib/redfish-controller/firmware"
+  {{- if .Values.config.eventIngestSecret }}
+  EVENT_INGEST_SECRET: {{ .Values.config.eventIngestSecret | quote }}
+  {{- end }}

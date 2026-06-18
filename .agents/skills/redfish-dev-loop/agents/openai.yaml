@@ -1,0 +1,6 @@
+interface:
+  display_name: "Redfish Dev Loop"
+  short_description: "Runs specialist review lanes for Redfish controller changes."
+  default_prompt: "Use the Redfish development loop for this change: spawn the relevant reviewers, implement the narrow change, run checks, and report remaining risks."
+policy:
+  allow_implicit_invocation: true

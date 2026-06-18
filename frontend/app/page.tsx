@@ -3,7 +3,6 @@ import {
   Bot,
   Boxes,
   ChartNoAxesColumn,
-  DatabaseZap,
   FileUp,
   Gauge,
   KeyRound,
@@ -18,6 +17,7 @@ import {
   Upload
 } from "lucide-react";
 import { loadControllerState } from "@/lib/api";
+import { WorkflowForms } from "./workflow-forms";
 
 export default async function Home() {
   const {
@@ -135,6 +135,7 @@ export default async function Home() {
                 <table>
                   <thead>
                     <tr>
+                      <th>Select</th>
                       <th>Status</th>
                       <th>Host</th>
                       <th>Address</th>
@@ -145,7 +146,12 @@ export default async function Home() {
                   </thead>
                   <tbody>
                     {endpoints.map((endpoint) => (
-                      <tr key={endpoint.id}>
+                      <tr id={`endpoint-${endpoint.id}`} key={endpoint.id}>
+                        <td>
+                          <a className="button" href={`#endpoint-${endpoint.id}`} title={`Select ${endpoint.hostname}`}>
+                            Select
+                          </a>
+                        </td>
                         <td>
                           <span className={`status ${endpoint.status}`}>
                             <span className="dot" />
@@ -410,78 +416,7 @@ export default async function Home() {
             </div>
           </section>
 
-          <section className="forms" aria-label="Primary workflows">
-            <div className="form-block">
-              <h3>Manual Endpoint</h3>
-              <div className="field">
-                <label htmlFor="host">Hostname</label>
-                <input id="host" placeholder="bmc-hostname" />
-              </div>
-              <div className="field">
-                <label htmlFor="address">Address</label>
-                <input id="address" placeholder="10.0.0.15" />
-              </div>
-              <button className="button primary" title="Add endpoint">
-                <DatabaseZap size={16} /> Add Endpoint
-              </button>
-            </div>
-
-            <div className="form-block">
-              <h3>Subnet Discovery</h3>
-              <div className="field">
-                <label htmlFor="cidr">CIDR</label>
-                <input id="cidr" placeholder="10.44.0.0/18" />
-              </div>
-              <div className="field">
-                <label htmlFor="ports">Ports</label>
-                <input id="ports" placeholder="443,80,8443" />
-              </div>
-              <button className="button primary" title="Start discovery">
-                <PlayCircle size={16} /> Queue Scan
-              </button>
-            </div>
-
-            <div className="form-block">
-              <h3>Credential Candidate</h3>
-              <div className="field">
-                <label htmlFor="group">Group</label>
-                <select id="group">
-                  {groups.map((group) => (
-                    <option key={group.id}>{group.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="priority">Priority</label>
-                <input id="priority" defaultValue="100" />
-              </div>
-              <button className="button primary" title="Store encrypted credential">
-                <KeyRound size={16} /> Save Credential
-              </button>
-            </div>
-
-            <div className="form-block">
-              <h3>Agent Request</h3>
-              <div className="field">
-                <label htmlFor="agent">Prompt</label>
-                <input id="agent" placeholder="Show DGX systems below firmware baseline" />
-              </div>
-              <button className="button primary" title="Create a safe agent plan">
-                <Bot size={16} /> Plan
-              </button>
-            </div>
-
-            <div className="form-block">
-              <h3>Dashboard Draft</h3>
-              <div className="field">
-                <label htmlFor="dashboard">Request</label>
-                <input id="dashboard" placeholder="GPU firmware compliance by site" />
-              </div>
-              <button className="button primary" title="Draft constrained dashboard DSL">
-                <ScrollText size={16} /> Draft
-              </button>
-            </div>
-          </section>
+          <WorkflowForms groups={groups} />
         </div>
       </section>
     </main>

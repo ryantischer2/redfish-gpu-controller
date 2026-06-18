@@ -1,18 +1,24 @@
+import base64
+import binascii
 import csv
 import io
+import json
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from sqlalchemy import delete, select
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import actor_user_id_dep, session_dep, tenant_id_dep
 from app.core.crypto import encrypt_secret
 from app.models import Credential, Endpoint, EndpointGroup, EndpointGroupMembership
+from app.models.domain import EndpointStatus
 from app.schemas.endpoints import (
     CredentialCreate,
+    CredentialPreviewRead,
     CredentialRead,
     EndpointCreate,
+    EndpointPage,
     EndpointRead,
     EndpointUpdate,
     GroupCreate,
@@ -20,6 +26,7 @@ from app.schemas.endpoints import (
 )
 from app.schemas.jobs import CsvImportPreview
 from app.services.audit import record_audit
+from app.services.credentials import preview_credential_for_endpoint
 
 router = APIRouter()
 
@@ -59,19 +66,51 @@ async def create_group(
     return group
 
 
-@router.get("/endpoints", response_model=list[EndpointRead])
+@router.get("/endpoints", response_model=EndpointPage | list[EndpointRead])
 async def list_endpoints(
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
-    limit: int = 200,
-) -> list[Endpoint]:
+    limit: int = Query(default=200, ge=1, le=1000),
+    q: str | None = Query(default=None, min_length=1),
+    status: EndpointStatus | None = None,
+    group_id: uuid.UUID | None = None,
+    page_size: int | None = Query(default=None, ge=1, le=1000),
+    cursor: str | None = None,
+) -> EndpointPage | list[Endpoint]:
+    if page_size is None and q is None and status is None and group_id is None and cursor is None:
+        result = await session.scalars(
+            select(Endpoint)
+            .where(Endpoint.tenant_id == tenant_id)
+            .order_by(Endpoint.hostname)
+            .limit(limit)
+        )
+        return list(result)
+
+    resolved_page_size = page_size or limit
     result = await session.scalars(
-        select(Endpoint)
-        .where(Endpoint.tenant_id == tenant_id)
-        .order_by(Endpoint.hostname)
-        .limit(min(limit, 1000))
+        _endpoint_list_query(
+            tenant_id=tenant_id,
+            q=q,
+            status=status,
+            group_id=group_id,
+            cursor=cursor,
+        ).limit(resolved_page_size + 1)
     )
-    return list(result)
+    endpoints = list(result)
+    next_cursor = None
+    if len(endpoints) > resolved_page_size:
+        endpoints = endpoints[:resolved_page_size]
+        next_cursor = _encode_endpoint_cursor(endpoints[-1])
+    return EndpointPage(items=endpoints, next_cursor=next_cursor, page_size=resolved_page_size)
+
+
+@router.get("/endpoints/{endpoint_id}", response_model=EndpointRead)
+async def get_endpoint(
+    endpoint_id: uuid.UUID,
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    session: AsyncSession = Depends(session_dep),
+) -> Endpoint:
+    return await _get_endpoint(session, tenant_id, endpoint_id)
 
 
 @router.post("/endpoints", response_model=EndpointRead)
@@ -128,6 +167,35 @@ async def update_endpoint(
     await session.commit()
     await session.refresh(endpoint)
     return endpoint
+
+
+@router.post("/endpoints/{endpoint_id}/credentials/preview", response_model=CredentialPreviewRead)
+async def preview_endpoint_credential(
+    endpoint_id: uuid.UUID,
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    session: AsyncSession = Depends(session_dep),
+) -> CredentialPreviewRead:
+    await _get_endpoint(session, tenant_id, endpoint_id)
+    preview = await preview_credential_for_endpoint(session, tenant_id, endpoint_id)
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="credential.preview",
+        resource_type="endpoint",
+        resource_id=str(endpoint_id),
+        sensitivity="secret",
+        after={
+            "resolved": preview.resolved,
+            "credential_id": str(preview.credential_id) if preview.credential_id else None,
+            "scope": preview.scope,
+            "group_id": str(preview.group_id) if preview.group_id else None,
+            "can_decrypt": preview.can_decrypt,
+        },
+    )
+    await session.commit()
+    return CredentialPreviewRead(**preview.__dict__)
 
 
 @router.post("/credentials", response_model=CredentialRead)
@@ -213,6 +281,67 @@ async def _get_group(session: AsyncSession, tenant_id: uuid.UUID, group_id: uuid
     if not group or group.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="group not found")
     return group
+
+
+def _endpoint_list_query(
+    *,
+    tenant_id: uuid.UUID,
+    q: str | None,
+    status: EndpointStatus | None,
+    group_id: uuid.UUID | None,
+    cursor: str | None,
+):
+    statement = select(Endpoint).where(Endpoint.tenant_id == tenant_id)
+    if group_id is not None:
+        statement = statement.join(
+            EndpointGroupMembership,
+            EndpointGroupMembership.endpoint_id == Endpoint.id,
+        ).where(
+            EndpointGroupMembership.tenant_id == tenant_id,
+            EndpointGroupMembership.group_id == group_id,
+        )
+    if status is not None:
+        statement = statement.where(Endpoint.status == status)
+    if q is not None:
+        pattern = f"%{q.strip()}%"
+        statement = statement.where(
+            or_(
+                Endpoint.hostname.ilike(pattern),
+                Endpoint.address.ilike(pattern),
+                Endpoint.serial_number.ilike(pattern),
+                Endpoint.vendor.ilike(pattern),
+                Endpoint.model.ilike(pattern),
+            )
+        )
+    if cursor is not None:
+        cursor_hostname, cursor_id = _decode_endpoint_cursor(cursor)
+        statement = statement.where(
+            or_(
+                Endpoint.hostname > cursor_hostname,
+                and_(Endpoint.hostname == cursor_hostname, Endpoint.id > cursor_id),
+            )
+        )
+    return statement.order_by(Endpoint.hostname, Endpoint.id)
+
+
+def _encode_endpoint_cursor(endpoint: Endpoint) -> str:
+    payload = {"hostname": endpoint.hostname, "id": str(endpoint.id)}
+    return base64.urlsafe_b64encode(
+        json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+
+
+def _decode_endpoint_cursor(cursor: str) -> tuple[str, uuid.UUID]:
+    try:
+        decoded = base64.urlsafe_b64decode(cursor.encode("ascii"))
+        payload = json.loads(decoded.decode("utf-8"))
+        hostname = payload["hostname"]
+        endpoint_id = uuid.UUID(payload["id"])
+    except (binascii.Error, KeyError, TypeError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="invalid endpoint cursor") from exc
+    if not isinstance(hostname, str) or not hostname:
+        raise HTTPException(status_code=400, detail="invalid endpoint cursor")
+    return hostname, endpoint_id
 
 
 async def _replace_group_memberships(

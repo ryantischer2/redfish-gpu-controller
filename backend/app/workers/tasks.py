@@ -1,10 +1,10 @@
 import asyncio
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.db.session import AsyncSessionLocal
-from app.models import Endpoint, Job
+from app.models import Endpoint, EndpointGroupMembership, Job
 from app.models.domain import EndpointStatus, JobStatus
 from app.services.redfish import scan_targets
 from app.workers.celery_app import celery_app
@@ -38,10 +38,17 @@ async def _discovery_scan(job_id: uuid.UUID) -> dict:
         for finding in findings:
             service_root = finding["service_root"]
             hostname = service_root.get("HostName") or finding["address"]
+            redfish_uuid = service_root.get("UUID")
+            match_conditions = [
+                Endpoint.hostname == hostname,
+                Endpoint.address == finding["address"],
+            ]
+            if redfish_uuid:
+                match_conditions.insert(0, Endpoint.redfish_uuid == redfish_uuid)
             existing = await session.scalar(
                 select(Endpoint).where(
                     Endpoint.tenant_id == job.tenant_id,
-                    Endpoint.hostname == hostname,
+                    or_(*match_conditions),
                 )
             )
             if existing:
@@ -58,13 +65,30 @@ async def _discovery_scan(job_id: uuid.UUID) -> dict:
                 )
                 session.add(endpoint)
                 created += 1
-            endpoint.redfish_uuid = service_root.get("UUID")
+            endpoint.redfish_uuid = redfish_uuid
             endpoint.vendor = service_root.get("Vendor")
             endpoint.model = service_root.get("Product")
             endpoint.status = EndpointStatus.reachable
             endpoint.capabilities = finding["capabilities"]
             endpoint.inventory = {"service_root": service_root}
             endpoint.labels = {**(endpoint.labels or {}), **finding["labels"]}
+            await session.flush()
+            for group_id in params.get("assign_group_ids", []):
+                membership = await session.get(
+                    EndpointGroupMembership,
+                    {
+                        "endpoint_id": endpoint.id,
+                        "group_id": uuid.UUID(str(group_id)),
+                    },
+                )
+                if not membership:
+                    session.add(
+                        EndpointGroupMembership(
+                            tenant_id=job.tenant_id,
+                            endpoint_id=endpoint.id,
+                            group_id=uuid.UUID(str(group_id)),
+                        )
+                    )
 
         job.status = JobStatus.succeeded
         job.progress = 100

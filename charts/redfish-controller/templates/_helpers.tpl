@@ -17,7 +17,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if .Values.database.internal.enabled -}}
 postgresql+asyncpg://redfish:{{ .Values.secrets.databasePassword }}@{{ include "redfish-controller.fullname" . }}-timescaledb:5432/redfish
 {{- else -}}
-postgresql+asyncpg://{{ .Values.database.external.username }}:$(DATABASE_PASSWORD)@{{ .Values.database.external.host }}:{{ .Values.database.external.port }}/{{ .Values.database.external.database }}
+postgresql+asyncpg://{{ .Values.database.external.username }}:{{ .Values.secrets.databasePassword }}@{{ .Values.database.external.host }}:{{ .Values.database.external.port }}/{{ .Values.database.external.database }}
 {{- end -}}
 {{- end -}}
 
@@ -28,4 +28,3 @@ redis://{{ include "redfish-controller.fullname" . }}-redis:6379/0
 {{ .Values.redis.external.url }}
 {{- end -}}
 {{- end -}}
-

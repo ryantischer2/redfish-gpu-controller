@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -13,8 +14,8 @@ class EndpointCreate(BaseModel):
     scheme: str = "https"
     port: int = Field(default=443, ge=1, le=65535)
     verify_tls: bool = True
-    group_ids: list[uuid.UUID] = []
-    labels: dict = {}
+    group_ids: list[uuid.UUID] = Field(default_factory=list)
+    labels: dict = Field(default_factory=dict)
 
 
 class EndpointUpdate(BaseModel):
@@ -47,11 +48,17 @@ class EndpointRead(OrmModel):
     updated_at: datetime
 
 
+class EndpointPage(BaseModel):
+    items: list[EndpointRead]
+    next_cursor: str | None = None
+    page_size: int
+
+
 class GroupCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     description: str | None = None
     source: str = "manual"
-    labels: dict = {}
+    labels: dict = Field(default_factory=dict)
 
 
 class GroupRead(OrmModel):
@@ -85,3 +92,15 @@ class CredentialRead(OrmModel):
     created_at: datetime
     updated_at: datetime
 
+
+class CredentialPreviewRead(BaseModel):
+    endpoint_id: uuid.UUID
+    resolved: bool
+    credential_id: uuid.UUID | None = None
+    credential_name: str | None = None
+    scope: Literal["endpoint", "group"] | None = None
+    group_id: uuid.UUID | None = None
+    priority: int | None = None
+    can_decrypt: bool | None = None
+    username_configured: bool = False
+    password_configured: bool = False

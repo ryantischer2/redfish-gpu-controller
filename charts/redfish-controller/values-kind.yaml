@@ -1,0 +1,40 @@
+global:
+  imagePullPolicy: IfNotPresent
+
+api:
+  replicas: 1
+
+frontend:
+  replicas: 1
+  demoTenantId: ""
+
+worker:
+  replicas: 1
+
+scheduler:
+  replicas: 0
+
+secrets:
+  jwtSecret: local-kind-jwt-secret-change-before-production
+  credentialMasterKey: local-kind-credential-master-key-change-before-production
+  databasePassword: redfish
+  redisPassword: ""
+
+database:
+  internal:
+    enabled: true
+    size: 5Gi
+
+persistence:
+  firmware:
+    enabled: true
+    accessMode: ReadWriteOnce
+    size: 5Gi
+
+config:
+  environment: development
+  defaultScanConcurrency: "64"
+  defaultScanTimeoutSeconds: "3"
+  jobDispatchEnabled: "true"
+  devHeaderAuthEnabled: "true"
+  eventIngestSecret: ""

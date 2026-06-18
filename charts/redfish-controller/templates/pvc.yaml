@@ -7,7 +7,7 @@ metadata:
     {{- include "redfish-controller.labels" . | nindent 4 }}
 spec:
   accessModes:
-    - ReadWriteMany
+    - {{ .Values.persistence.firmware.accessMode }}
   {{- if .Values.persistence.firmware.storageClassName }}
   storageClassName: {{ .Values.persistence.firmware.storageClassName | quote }}
   {{- end }}
@@ -15,4 +15,3 @@ spec:
     requests:
       storage: {{ .Values.persistence.firmware.size }}
 {{- end }}
-

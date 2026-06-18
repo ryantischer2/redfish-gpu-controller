@@ -27,6 +27,8 @@ spec:
           env:
             - name: NEXT_PUBLIC_API_BASE_URL
               value: "http://{{ include "redfish-controller.fullname" . }}-api:8000"
+            - name: NEXT_PUBLIC_DEMO_TENANT_ID
+              value: {{ .Values.frontend.demoTenantId | quote }}
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
 ---
@@ -44,4 +46,3 @@ spec:
     - name: http
       port: 3000
       targetPort: http
-

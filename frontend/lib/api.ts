@@ -91,6 +91,8 @@ export type DashboardDefinition = {
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 const tenantId = process.env.NEXT_PUBLIC_DEMO_TENANT_ID ?? "";
 
+export const hasLiveTenant = Boolean(tenantId);
+
 async function apiGet<T>(path: string): Promise<T | null> {
   if (!tenantId) {
     return null;
@@ -98,6 +100,47 @@ async function apiGet<T>(path: string): Promise<T | null> {
 
   const response = await fetch(`${apiBase}${path}`, {
     headers: { "X-Tenant-ID": tenantId },
+    cache: "no-store"
+  });
+
+  if (!response.ok) {
+    throw new Error(`API request failed: ${response.status}`);
+  }
+
+  return response.json();
+}
+
+export async function apiPostJson<T>(path: string, payload: Record<string, unknown>): Promise<T | null> {
+  if (!tenantId) {
+    return null;
+  }
+
+  const response = await fetch(`${apiBase}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Tenant-ID": tenantId
+    },
+    body: JSON.stringify(payload),
+    cache: "no-store"
+  });
+
+  if (!response.ok) {
+    throw new Error(`API request failed: ${response.status}`);
+  }
+
+  return response.json();
+}
+
+export async function apiPostForm<T>(path: string, body: FormData): Promise<T | null> {
+  if (!tenantId) {
+    return null;
+  }
+
+  const response = await fetch(`${apiBase}${path}`, {
+    method: "POST",
+    headers: { "X-Tenant-ID": tenantId },
+    body,
     cache: "no-store"
   });
 
