@@ -25,7 +25,7 @@ from app.services.operation_confirmation import (
     verify_operation_confirmation_token,
 )
 from app.services.operation_safety import evaluate_operation_safety, operation_safety_payload
-from app.workers.tasks import discovery_scan
+from app.workers.tasks import discovery_scan, redfish_operation
 
 router = APIRouter()
 
@@ -197,6 +197,14 @@ async def create_operation_job(
     )
     await session.commit()
     await session.refresh(job)
+    settings = get_settings()
+    if settings.job_dispatch_enabled and settings.redfish_operation_execution_enabled:
+        try:
+            redfish_operation.delay(str(job.id))
+        except Exception as exc:  # Celery brokers are optional for local smoke tests.
+            job.error = f"dispatch failed: {exc.__class__.__name__}"
+            await session.commit()
+            await session.refresh(job)
     return job
 
 

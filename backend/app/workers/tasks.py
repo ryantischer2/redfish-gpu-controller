@@ -5,12 +5,15 @@ from sqlalchemy import or_, select
 
 from app.core.config import get_settings
 from app.db.session import AsyncSessionLocal
-from app.models import Endpoint, EndpointGroupMembership, Job
+from app.models import Endpoint, EndpointGroupMembership, Job, ResourceNode
 from app.models.domain import EndpointStatus, JobStatus
 from app.redfish.client import DeterministicRedfishClient
 from app.redfish.explorer import ExploreEndpointRequest, explore_redfish_graph
 from app.services.credentials import resolve_credential_for_endpoint
+from app.services.audit import record_audit
 from app.services.inventory_persistence import persist_exploration_result
+from app.services.operation_safety import evaluate_operation_safety, operation_safety_payload
+from app.services.redfish_operations import build_operation_requests
 from app.services.redfish import scan_targets
 from app.workers.celery_app import celery_app
 
@@ -18,6 +21,11 @@ from app.workers.celery_app import celery_app
 @celery_app.task(name="discovery.scan")
 def discovery_scan(job_id: str) -> dict:
     return asyncio.run(_discovery_scan(uuid.UUID(job_id)))
+
+
+@celery_app.task(name="redfish.operation")
+def redfish_operation(job_id: str) -> dict:
+    return asyncio.run(_redfish_operation(uuid.UUID(job_id)))
 
 
 async def _discovery_scan(job_id: uuid.UUID) -> dict:
@@ -143,3 +151,118 @@ async def _persist_endpoint_exploration(session, tenant_id: uuid.UUID, endpoint:
         ),
     )
     await persist_exploration_result(session, tenant_id=tenant_id, endpoint=endpoint, result=result)
+
+
+async def _redfish_operation(job_id: uuid.UUID) -> dict:
+    async with AsyncSessionLocal() as session:
+        job = await session.get(Job, job_id)
+        if not job:
+            return {"error": "job not found"}
+        job.status = JobStatus.running
+        await session.commit()
+
+        try:
+            if not get_settings().redfish_operation_execution_enabled:
+                raise RuntimeError("Redfish operation execution is disabled")
+
+            params = job.parameters or {}
+            operation = str(params["operation"])
+            endpoint_ids = [uuid.UUID(str(endpoint_id)) for endpoint_id in params.get("endpoint_ids", [])]
+            endpoint_result = await session.scalars(
+                select(Endpoint).where(Endpoint.tenant_id == job.tenant_id, Endpoint.id.in_(endpoint_ids))
+            )
+            endpoints = list(endpoint_result)
+            if {endpoint.id for endpoint in endpoints} != set(endpoint_ids):
+                raise RuntimeError("one or more endpoints were not found in tenant")
+
+            safety = evaluate_operation_safety(operation, endpoints)
+            if not safety.allowed:
+                raise RuntimeError(f"operation safety check failed: {operation_safety_payload(safety)}")
+
+            execution_results = []
+            for endpoint in endpoints:
+                resources = await _resource_payloads_for_endpoint(session, job.tenant_id, endpoint.id)
+                requests = build_operation_requests(
+                    operation=operation,
+                    parameters=params.get("parameters") or {},
+                    resources=resources,
+                )
+                credential = await resolve_credential_for_endpoint(session, job.tenant_id, endpoint.id)
+                client = DeterministicRedfishClient(
+                    f"{endpoint.scheme}://{endpoint.address}:{endpoint.port}",
+                    verify_tls=endpoint.verify_tls,
+                    timeout_seconds=float(params.get("timeout_seconds", 10.0)),
+                    auth=(credential.username, credential.password) if credential else None,
+                    allow_writes=True,
+                )
+                endpoint_results = []
+                for request in requests:
+                    response = await client.request(
+                        request.method,
+                        request.uri,
+                        json_body=request.body,
+                        headers=request.headers or None,
+                    )
+                    endpoint_results.append(
+                        {
+                            "method": response.method,
+                            "uri": response.uri,
+                            "status_code": response.status_code,
+                            "elapsed_ms": response.elapsed_ms,
+                        }
+                    )
+                    if response.status_code >= 400:
+                        raise RuntimeError(
+                            f"{endpoint.hostname} {request.method} {request.uri} returned {response.status_code}"
+                        )
+                execution_results.append(
+                    {
+                        "endpoint_id": str(endpoint.id),
+                        "hostname": endpoint.hostname,
+                        "requests": endpoint_results,
+                    }
+                )
+
+            job.status = JobStatus.succeeded
+            job.progress = 100
+            job.result = {"operation": operation, "endpoints": execution_results}
+            await record_audit(
+                session,
+                tenant_id=job.tenant_id,
+                actor_user_id=job.created_by_user_id,
+                action="redfish.operation.execute",
+                resource_type="job",
+                resource_id=str(job.id),
+                sensitivity="high_risk",
+                after=job.result,
+            )
+            await session.commit()
+            return job.result
+        except Exception as exc:
+            await session.rollback()
+            job.status = JobStatus.failed
+            job.error = f"{exc.__class__.__name__}: {str(exc)[:500]}"
+            await record_audit(
+                session,
+                tenant_id=job.tenant_id,
+                actor_user_id=job.created_by_user_id,
+                action="redfish.operation.execute",
+                resource_type="job",
+                resource_id=str(job.id),
+                sensitivity="high_risk",
+                after={"error": job.error},
+                result="failed",
+            )
+            await session.commit()
+            return {"error": job.error}
+
+
+async def _resource_payloads_for_endpoint(
+    session,
+    tenant_id: uuid.UUID,
+    endpoint_id: uuid.UUID,
+) -> dict[str, dict]:
+    rows = await session.scalars(
+        select(ResourceNode).where(ResourceNode.tenant_id == tenant_id, ResourceNode.endpoint_id == endpoint_id)
+    )
+    return {node.uri: node.raw_json for node in rows}
