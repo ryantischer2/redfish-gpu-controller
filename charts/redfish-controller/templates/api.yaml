@@ -33,10 +33,13 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "redfish-controller.fullname" . }}-config
-            - secretRef:
-                name: {{ include "redfish-controller.fullname" . }}-secrets
           env:
             {{- include "redfish-controller.databaseEnv" . | nindent 12 }}
+            {{- include "redfish-controller.secretEnv.jwt" . | nindent 12 }}
+            {{- include "redfish-controller.secretEnv.credentials" . | nindent 12 }}
+            {{- include "redfish-controller.secretEnv.platformAdmin" . | nindent 12 }}
+            {{- include "redfish-controller.secretEnv.redis" . | nindent 12 }}
+            {{- include "redfish-controller.secretEnv.eventIngest" . | nindent 12 }}
           volumeMounts:
             - name: firmware
               mountPath: /var/lib/redfish-controller/firmware

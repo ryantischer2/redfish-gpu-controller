@@ -1,4 +1,6 @@
 from dataclasses import dataclass, field
+import hashlib
+import json
 from typing import Any, Literal
 
 from app.redfish.client import RedfishMethod
@@ -22,6 +24,43 @@ _RESET_OPERATION_TYPES: dict[str, list[str]] = {
     "power_cycle": ["PowerCycle", "ForceRestart", "GracefulRestart"],
     "reset": ["ForceRestart", "GracefulRestart", "PowerCycle"],
 }
+
+_OPERATION_RESOURCE_SCHEMAS: dict[str, set[str]] = {
+    "power_on": {"ComputerSystem"},
+    "power_off": {"ComputerSystem"},
+    "power_cycle": {"ComputerSystem"},
+    "reset": {"ComputerSystem"},
+    "boot_override": {"ComputerSystem"},
+    "bios_settings": {"ComputerSystem"},
+    "virtual_media_attach": {"VirtualMedia"},
+    "virtual_media_detach": {"VirtualMedia"},
+}
+
+
+def resource_schema_names_for_operation(operation: str) -> set[str]:
+    if operation not in _OPERATION_RESOURCE_SCHEMAS:
+        raise RedfishOperationPlanningError(f"unsupported operation: {operation}")
+    return set(_OPERATION_RESOURCE_SCHEMAS[operation])
+
+
+def operation_target_plan(
+    endpoint_requests: list[tuple[str, list[RedfishOperationRequest]]],
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "endpoint_id": endpoint_id,
+            "requests": [
+                {
+                    "method": request.method,
+                    "uri": request.uri,
+                    "body_hash": _stable_hash(request.body),
+                    "headers_hash": _stable_hash(request.headers),
+                }
+                for request in requests
+            ],
+        }
+        for endpoint_id, requests in sorted(endpoint_requests, key=lambda item: item[0])
+    ]
 
 
 def build_operation_requests(
@@ -199,3 +238,8 @@ def _select_reset_type(
     raise RedfishOperationPlanningError(
         f"discovered ComputerSystem.Reset action does not allow {operation}"
     )
+
+
+def _stable_hash(value: Any) -> str:
+    payload = json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()

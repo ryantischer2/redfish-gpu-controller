@@ -26,7 +26,13 @@ from app.services.operation_confirmation import (
     token_fingerprint,
     verify_operation_confirmation_token,
 )
+from app.services.operation_resources import resource_payloads_for_operation
 from app.services.operation_safety import evaluate_operation_safety, operation_safety_payload
+from app.services.redfish_operations import (
+    RedfishOperationPlanningError,
+    build_operation_requests,
+    operation_target_plan,
+)
 from app.workers.tasks import discovery_scan, redfish_operation
 
 router = APIRouter()
@@ -188,6 +194,7 @@ async def create_operation_job(
             detail=f"high-risk operation requires a consumed preview token: {exc}",
         ) from exc
 
+    operation_targets = consumed_confirmation.operation_targets or []
     safe_parameters = payload.model_dump(mode="json", exclude={"confirmation_token"})
     mode = "execution-enabled" if get_settings().redfish_operation_execution_enabled else "advisory"
     job_type = f"redfish.operation.{payload.operation}" if mode == "execution-enabled" else "redfish.operation.advisory"
@@ -201,6 +208,7 @@ async def create_operation_job(
         "token_fingerprint": token_fingerprint(payload.confirmation_token or ""),
         "expires_at": confirmation.expires_at.isoformat(),
     }
+    safe_parameters["operation_targets"] = operation_targets
 
     job = await create_job(
         session,
@@ -284,6 +292,33 @@ async def preview_operation_job(
         raise HTTPException(status_code=400, detail=operation_safety_payload(safety))
 
     settings = get_settings()
+    try:
+        operation_targets = []
+        for endpoint in endpoints:
+            resources = await resource_payloads_for_operation(
+                session,
+                tenant_id=tenant_id,
+                endpoint_id=endpoint.id,
+                operation=payload.operation,
+            )
+            requests = build_operation_requests(
+                operation=payload.operation,
+                parameters=payload.parameters,
+                resources=resources,
+            )
+            operation_targets.append((str(endpoint.id), requests))
+        operation_target_records = operation_target_plan(operation_targets)
+    except RedfishOperationPlanningError as exc:
+        await _audit_denied_operation(
+            session,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            payload=payload,
+            reason="operation target planning failed",
+            details={"error": str(exc)},
+        )
+        await session.commit()
+        raise HTTPException(status_code=400, detail=f"operation target planning failed: {exc}") from exc
     token, expires_at = create_operation_confirmation_token(
         secret=settings.jwt_secret,
         tenant_id=tenant_id,
@@ -299,6 +334,7 @@ async def preview_operation_job(
         endpoint_ids=payload.endpoint_ids,
         token=token,
         expires_at=expires_at,
+        operation_targets=operation_target_records,
     )
     preview = OperationJobPreview(
         operation=payload.operation,

@@ -11,5 +11,6 @@ data:
   JOB_DISPATCH_ENABLED: {{ .Values.config.jobDispatchEnabled | quote }}
   DEV_HEADER_AUTH_ENABLED: {{ .Values.config.devHeaderAuthEnabled | quote }}
   REDFISH_OPERATION_EXECUTION_ENABLED: {{ .Values.config.redfishOperationExecutionEnabled | quote }}
+  REDFISH_OPERATION_CONCURRENCY: {{ .Values.config.redfishOperationConcurrency | quote }}
   FIRMWARE_STORAGE_PATH: "/var/lib/redfish-controller/firmware"
   CORS_ALLOWED_ORIGINS: {{ .Values.config.corsAllowedOrigins | quote }}

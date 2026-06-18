@@ -30,6 +30,7 @@ class Settings(BaseSettings):
         False,
         validation_alias="REDFISH_OPERATION_EXECUTION_ENABLED",
     )
+    redfish_operation_concurrency: int = Field(8, validation_alias="REDFISH_OPERATION_CONCURRENCY")
     job_dispatch_enabled: bool = Field(True, validation_alias="JOB_DISPATCH_ENABLED")
     dashboard_builder_enabled: bool = Field(True, validation_alias="DASHBOARD_BUILDER_ENABLED")
     dev_header_auth_enabled: bool = Field(True, validation_alias="DEV_HEADER_AUTH_ENABLED")

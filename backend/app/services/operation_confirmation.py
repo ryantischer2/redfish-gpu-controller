@@ -111,12 +111,14 @@ async def store_operation_confirmation(
     endpoint_ids: list[uuid.UUID],
     token: str,
     expires_at: datetime,
+    operation_targets: list[dict] | None = None,
 ) -> OperationConfirmationToken:
     record = OperationConfirmationToken(
         tenant_id=tenant_id,
         actor_user_id=actor_user_id,
         operation=operation,
         endpoint_ids=_endpoint_id_values(endpoint_ids),
+        operation_targets=operation_targets or [],
         token_fingerprint=token_fingerprint(token),
         expires_at=expires_at,
     )

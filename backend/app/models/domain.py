@@ -216,6 +216,7 @@ class OperationConfirmationToken(Base):
     actor_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     operation: Mapped[str] = mapped_column(String(80), nullable=False)
     endpoint_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    operation_targets: Mapped[list[dict]] = mapped_column(JSONB, default=list)
     token_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -285,6 +286,7 @@ class ResourceNode(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "endpoint_id", "uri", name="uq_resource_node_endpoint_uri"),
         Index("ix_resource_nodes_endpoint", "tenant_id", "endpoint_id"),
+        Index("ix_resource_nodes_operation_lookup", "tenant_id", "endpoint_id", "schema_name"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

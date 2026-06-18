@@ -31,6 +31,12 @@ fi
 if command -v helm >/dev/null 2>&1; then
   helm lint charts/redfish-controller
   helm template redfish charts/redfish-controller -f charts/redfish-controller/values-kind.yaml >/tmp/redfish-controller-kind.yaml
+  if rg -n "secretRef:" /tmp/redfish-controller-kind.yaml >/dev/null; then
+    echo "rendered chart must not use broad envFrom secretRef imports" >&2
+    exit 1
+  fi
+  rg -n "name: REDIS_URL" /tmp/redfish-controller-kind.yaml >/dev/null
+  rg -n "startupProbe:" /tmp/redfish-controller-kind.yaml >/dev/null
 elif [ "${ALLOW_MISSING_CHECK_TOOLS:-}" != "1" ]; then
   echo "helm is required for chart checks; set ALLOW_MISSING_CHECK_TOOLS=1 to skip" >&2
   exit 1

@@ -39,5 +39,6 @@ config:
   jobDispatchEnabled: "true"
   devHeaderAuthEnabled: "true"
   redfishOperationExecutionEnabled: "false"
+  redfishOperationConcurrency: "4"
   eventIngestSecret: ""
   corsAllowedOrigins: "http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:3001"

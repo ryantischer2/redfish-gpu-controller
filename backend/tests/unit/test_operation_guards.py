@@ -55,6 +55,34 @@ def test_worker_requires_consumed_confirmation_record() -> None:
                 job,
                 operation,
                 {
+                    "endpoint_ids": [str(uuid.uuid4())],
+                    "mode": "execution-enabled",
+                    "policy": {"execution_enabled": True, "advisory_only": False},
+                    "confirmation": {"token_fingerprint": "a" * 64},
+                },
+            )
+        )
+
+
+def test_worker_rejects_persisted_operation_job_over_endpoint_cap() -> None:
+    operation = "reset"
+    job = Job(
+        id=uuid.uuid4(),
+        tenant_id=uuid.uuid4(),
+        created_by_user_id=uuid.uuid4(),
+        job_type=f"redfish.operation.{operation}",
+        status=JobStatus.running,
+        parameters={},
+    )
+
+    with pytest.raises(RuntimeError, match="limit"):
+        asyncio.run(
+            _validate_executable_operation_job(
+                EmptyConfirmationSession(),
+                job,
+                operation,
+                {
+                    "endpoint_ids": [str(uuid.uuid4()) for _ in range(MAX_OPERATION_ENDPOINTS + 1)],
                     "mode": "execution-enabled",
                     "policy": {"execution_enabled": True, "advisory_only": False},
                     "confirmation": {"token_fingerprint": "a" * 64},

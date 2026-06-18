@@ -67,6 +67,66 @@ postgresql+asyncpg://{{ include "redfish-controller.databaseUsername" . }}:$(DAT
   value: {{ include "redfish-controller.databaseUrl" . | quote }}
 {{- end -}}
 
+{{- define "redfish-controller.secretEnv.jwt" -}}
+- name: JWT_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "redfish-controller.fullname" . }}-secrets
+      key: JWT_SECRET
+{{- end -}}
+
+{{- define "redfish-controller.secretEnv.credentials" -}}
+- name: CREDENTIAL_MASTER_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "redfish-controller.fullname" . }}-secrets
+      key: CREDENTIAL_MASTER_KEY
+{{- end -}}
+
+{{- define "redfish-controller.secretEnv.platformAdmin" -}}
+- name: PLATFORM_ADMIN_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "redfish-controller.fullname" . }}-secrets
+      key: PLATFORM_ADMIN_TOKEN
+      optional: true
+{{- end -}}
+
+{{- define "redfish-controller.secretEnv.redis" -}}
+- name: REDIS_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "redfish-controller.fullname" . }}-secrets
+      key: REDIS_URL
+{{- end -}}
+
+{{- define "redfish-controller.secretEnv.eventIngest" -}}
+{{- if .Values.config.eventIngestSecret }}
+- name: EVENT_INGEST_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "redfish-controller.fullname" . }}-secrets
+      key: EVENT_INGEST_SECRET
+{{- end }}
+{{- end -}}
+
+{{- define "redfish-controller.redisProbeCommand" -}}
+python - <<'PY'
+import os
+import redis
+
+client = redis.Redis.from_url(
+    os.environ["REDIS_URL"],
+    socket_connect_timeout=2,
+    socket_timeout=2,
+)
+try:
+    client.ping()
+finally:
+    client.close()
+PY
+{{- end -}}
+
 {{- define "redfish-controller.redisUrl" -}}
 {{- if .Values.redis.internal.enabled -}}
 {{- if .Values.secrets.redisPassword -}}

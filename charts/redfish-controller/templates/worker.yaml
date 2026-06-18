@@ -31,10 +31,18 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "redfish-controller.fullname" . }}-config
-            - secretRef:
-                name: {{ include "redfish-controller.fullname" . }}-secrets
           env:
             {{- include "redfish-controller.databaseEnv" . | nindent 12 }}
+            {{- include "redfish-controller.secretEnv.credentials" . | nindent 12 }}
+            {{- include "redfish-controller.secretEnv.redis" . | nindent 12 }}
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - {{ include "redfish-controller.redisProbeCommand" . | quote }}
+            periodSeconds: 10
+            failureThreshold: 30
           volumeMounts:
             - name: firmware
               mountPath: /var/lib/redfish-controller/firmware
@@ -78,9 +86,15 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "redfish-controller.fullname" . }}-config
-            - secretRef:
-                name: {{ include "redfish-controller.fullname" . }}-secrets
           env:
-            {{- include "redfish-controller.databaseEnv" . | nindent 12 }}
+            {{- include "redfish-controller.secretEnv.redis" . | nindent 12 }}
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - {{ include "redfish-controller.redisProbeCommand" . | quote }}
+            periodSeconds: 10
+            failureThreshold: 30
           resources:
             {{- toYaml .Values.scheduler.resources | nindent 12 }}

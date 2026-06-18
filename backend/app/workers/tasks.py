@@ -1,21 +1,38 @@
 import asyncio
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy import or_, select
 
 from app.core.config import get_settings
 from app.db.session import AsyncSessionLocal
-from app.models import Endpoint, EndpointGroupMembership, Job, OperationConfirmationToken, ResourceNode
+from app.models import Endpoint, EndpointGroupMembership, Job, OperationConfirmationToken
 from app.models.domain import EndpointStatus, JobStatus
 from app.redfish.client import DeterministicRedfishClient
 from app.redfish.explorer import ExploreEndpointRequest, explore_redfish_graph
+from app.schemas.jobs import MAX_OPERATION_ENDPOINTS
 from app.services.credentials import resolve_credential_for_endpoint
 from app.services.audit import record_audit
 from app.services.inventory_persistence import persist_exploration_result
+from app.services.operation_resources import resource_payloads_for_operation
 from app.services.operation_safety import evaluate_operation_safety, operation_safety_payload
-from app.services.redfish_operations import build_operation_requests
+from app.services.redfish_operations import RedfishOperationRequest, build_operation_requests, operation_target_plan
 from app.services.redfish import scan_targets
 from app.workers.celery_app import celery_app
+
+MAX_OPERATION_REQUESTS_PER_ENDPOINT = 8
+MAX_OPERATION_TOTAL_REQUESTS = MAX_OPERATION_ENDPOINTS * MAX_OPERATION_REQUESTS_PER_ENDPOINT
+
+
+@dataclass(frozen=True)
+class PreparedOperationEndpoint:
+    endpoint_id: uuid.UUID
+    hostname: str
+    base_url: str
+    verify_tls: bool
+    timeout_seconds: float
+    auth: tuple[str, str] | None
+    requests: list[RedfishOperationRequest]
 
 
 @celery_app.task(name="discovery.scan")
@@ -166,7 +183,7 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
 
             params = job.parameters or {}
             operation = str(params["operation"])
-            await _validate_executable_operation_job(session, job, operation, params)
+            confirmation_record = await _validate_executable_operation_job(session, job, operation, params)
             endpoint_ids = [uuid.UUID(str(endpoint_id)) for endpoint_id in params.get("endpoint_ids", [])]
             endpoint_result = await session.scalars(
                 select(Endpoint).where(Endpoint.tenant_id == job.tenant_id, Endpoint.id.in_(endpoint_ids))
@@ -179,67 +196,85 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
             if not safety.allowed:
                 raise RuntimeError(f"operation safety check failed: {operation_safety_payload(safety)}")
 
-            execution_results = []
+            prepared_endpoints = []
             for endpoint in endpoints:
-                resources = await _resource_payloads_for_endpoint(session, job.tenant_id, endpoint.id)
+                resources = await resource_payloads_for_operation(
+                    session,
+                    tenant_id=job.tenant_id,
+                    endpoint_id=endpoint.id,
+                    operation=operation,
+                )
                 requests = build_operation_requests(
                     operation=operation,
                     parameters=params.get("parameters") or {},
                     resources=resources,
                 )
+                if len(requests) > MAX_OPERATION_REQUESTS_PER_ENDPOINT:
+                    raise RuntimeError(
+                        f"{endpoint.hostname} produced {len(requests)} Redfish requests, "
+                        f"limit is {MAX_OPERATION_REQUESTS_PER_ENDPOINT}"
+                    )
                 credential = await resolve_credential_for_endpoint(session, job.tenant_id, endpoint.id)
-                client = DeterministicRedfishClient(
-                    f"{endpoint.scheme}://{endpoint.address}:{endpoint.port}",
-                    verify_tls=endpoint.verify_tls,
-                    timeout_seconds=float(params.get("timeout_seconds", 10.0)),
-                    auth=(credential.username, credential.password) if credential else None,
-                    allow_writes=True,
+                prepared_endpoints.append(
+                    PreparedOperationEndpoint(
+                        endpoint_id=endpoint.id,
+                        hostname=endpoint.hostname,
+                        base_url=f"{endpoint.scheme}://{endpoint.address}:{endpoint.port}",
+                        verify_tls=endpoint.verify_tls,
+                        timeout_seconds=float(params.get("timeout_seconds", 10.0)),
+                        auth=(credential.username, credential.password) if credential else None,
+                        requests=requests,
+                    )
                 )
-                endpoint_results = []
-                for request in requests:
-                    response = await client.request(
-                        request.method,
-                        request.uri,
-                        json_body=request.body,
-                        headers=request.headers or None,
-                    )
-                    endpoint_results.append(
-                        {
-                            "method": response.method,
-                            "uri": response.uri,
-                            "status_code": response.status_code,
-                            "elapsed_ms": response.elapsed_ms,
-                        }
-                    )
+
+            total_requests = sum(len(prepared.requests) for prepared in prepared_endpoints)
+            if total_requests > MAX_OPERATION_TOTAL_REQUESTS:
+                raise RuntimeError(
+                    f"operation produced {total_requests} Redfish requests, limit is {MAX_OPERATION_TOTAL_REQUESTS}"
+                )
+            current_target_plan = operation_target_plan(
+                [(str(prepared.endpoint_id), prepared.requests) for prepared in prepared_endpoints]
+            )
+            if params.get("operation_targets") != confirmation_record.operation_targets:
+                raise RuntimeError("refusing Redfish operation job with mismatched preview targets")
+            if current_target_plan != confirmation_record.operation_targets:
+                raise RuntimeError("refusing Redfish operation job because preview targets changed")
+
+            execution_results = await _execute_prepared_operation_endpoints(
+                prepared_endpoints,
+                concurrency=get_settings().redfish_operation_concurrency,
+            )
+
+            failed_requests = []
+            for endpoint_result in execution_results:
+                for request_result in endpoint_result["requests"]:
                     await record_audit(
                         session,
                         tenant_id=job.tenant_id,
                         actor_user_id=job.created_by_user_id,
                         action="redfish.operation.request",
                         resource_type="endpoint",
-                        resource_id=str(endpoint.id),
+                        resource_id=endpoint_result["endpoint_id"],
                         sensitivity="high_risk",
                         after={
                             "job_id": str(job.id),
                             "operation": operation,
-                            "method": response.method,
-                            "uri": response.uri,
-                            "status_code": response.status_code,
-                            "elapsed_ms": response.elapsed_ms,
+                            "method": request_result["method"],
+                            "uri": request_result["uri"],
+                            "status_code": request_result["status_code"],
+                            "elapsed_ms": request_result["elapsed_ms"],
                         },
+                        result="failed" if request_result["status_code"] >= 400 else "succeeded",
                     )
-                    await session.commit()
-                    if response.status_code >= 400:
-                        raise RuntimeError(
-                            f"{endpoint.hostname} {request.method} {request.uri} returned {response.status_code}"
+                    if request_result["status_code"] >= 400:
+                        failed_requests.append(
+                            f"{endpoint_result['hostname']} {request_result['method']} "
+                            f"{request_result['uri']} returned {request_result['status_code']}"
                         )
-                execution_results.append(
-                    {
-                        "endpoint_id": str(endpoint.id),
-                        "hostname": endpoint.hostname,
-                        "requests": endpoint_results,
-                    }
-                )
+            await session.commit()
+
+            if failed_requests:
+                raise RuntimeError("; ".join(failed_requests[:5]))
 
             job.status = JobStatus.succeeded
             job.progress = 100
@@ -299,18 +334,9 @@ async def _claim_queued_operation_job(session, job_id: uuid.UUID) -> Job | None:
     return job
 
 
-async def _resource_payloads_for_endpoint(
-    session,
-    tenant_id: uuid.UUID,
-    endpoint_id: uuid.UUID,
-) -> dict[str, dict]:
-    rows = await session.scalars(
-        select(ResourceNode).where(ResourceNode.tenant_id == tenant_id, ResourceNode.endpoint_id == endpoint_id)
-    )
-    return {node.uri: node.raw_json for node in rows}
-
-
-async def _validate_executable_operation_job(session, job: Job, operation: str, params: dict) -> None:
+async def _validate_executable_operation_job(
+    session, job: Job, operation: str, params: dict
+) -> OperationConfirmationToken:
     expected_job_type = f"redfish.operation.{operation}"
     policy = params.get("policy") or {}
     confirmation = params.get("confirmation") or {}
@@ -320,6 +346,14 @@ async def _validate_executable_operation_job(session, job: Job, operation: str, 
         raise RuntimeError("refusing Redfish operation job without execution-enabled mode")
     if policy.get("execution_enabled") is not True or policy.get("advisory_only") is not False:
         raise RuntimeError("refusing Redfish operation job without execution policy approval")
+    endpoint_ids = params.get("endpoint_ids")
+    if not isinstance(endpoint_ids, list) or not endpoint_ids:
+        raise RuntimeError("refusing Redfish operation job without endpoints")
+    if len(endpoint_ids) > MAX_OPERATION_ENDPOINTS:
+        raise RuntimeError(
+            f"refusing Redfish operation job with {len(endpoint_ids)} endpoints; "
+            f"limit is {MAX_OPERATION_ENDPOINTS}"
+        )
     token_fingerprint = confirmation.get("token_fingerprint")
     if not isinstance(token_fingerprint, str) or not token_fingerprint:
         raise RuntimeError("refusing Redfish operation job without confirmation fingerprint")
@@ -334,3 +368,46 @@ async def _validate_executable_operation_job(session, job: Job, operation: str, 
     )
     if consumed_confirmation is None:
         raise RuntimeError("refusing Redfish operation job without consumed confirmation record")
+    return consumed_confirmation
+
+
+async def _execute_prepared_operation_endpoints(
+    endpoints: list[PreparedOperationEndpoint],
+    *,
+    concurrency: int,
+) -> list[dict]:
+    limit = max(1, min(concurrency, 32))
+    semaphore = asyncio.Semaphore(limit)
+
+    async def execute_endpoint(endpoint: PreparedOperationEndpoint) -> dict:
+        async with semaphore:
+            client = DeterministicRedfishClient(
+                endpoint.base_url,
+                verify_tls=endpoint.verify_tls,
+                timeout_seconds=endpoint.timeout_seconds,
+                auth=endpoint.auth,
+                allow_writes=True,
+            )
+            endpoint_results = []
+            for request in endpoint.requests:
+                response = await client.request(
+                    request.method,
+                    request.uri,
+                    json_body=request.body,
+                    headers=request.headers or None,
+                )
+                endpoint_results.append(
+                    {
+                        "method": response.method,
+                        "uri": response.uri,
+                        "status_code": response.status_code,
+                        "elapsed_ms": response.elapsed_ms,
+                    }
+                )
+            return {
+                "endpoint_id": str(endpoint.endpoint_id),
+                "hostname": endpoint.hostname,
+                "requests": endpoint_results,
+            }
+
+    return await asyncio.gather(*(execute_endpoint(endpoint) for endpoint in endpoints))
