@@ -68,6 +68,19 @@ Once signed in, the UI supports the local test path:
 6. Preview and submit advisory Redfish operations.
 7. Check jobs and audit records from the dashboard.
 
+After `./scripts/kind-dev.sh` is running with its default local port-forwards,
+run the same readiness path from the command line:
+
+```bash
+./scripts/kind-smoke.py
+```
+
+If you changed the API port, set `REDFISH_API_BASE`, for example
+`REDFISH_API_BASE=http://127.0.0.1:18001 ./scripts/kind-smoke.py`.
+The smoke script is intentionally limited to loopback targets unless
+`REDFISH_ALLOW_NON_LOCAL_SMOKE=true` is set for a disposable non-production
+environment.
+
 For scripted setup:
 
 ```bash

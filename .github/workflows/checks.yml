@@ -16,6 +16,8 @@ jobs:
           python-version: "3.12"
       - name: Install backend
         run: python -m pip install -e "backend[dev]"
+      - name: Compile Python sources
+        run: python -m py_compile $(find backend/app scripts -name "*.py")
       - name: Test backend
         run: python -m pytest backend/tests -q
       - name: Lint backend

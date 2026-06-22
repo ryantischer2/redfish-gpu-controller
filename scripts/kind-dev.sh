@@ -87,10 +87,10 @@ if [[ "${SKIP_SMOKE}" != "true" ]]; then
   if [[ "${KEEP_PORT_FORWARDS}" == "true" ]] && command -v screen >/dev/null 2>&1; then
     screen -S redfish-api-pf -X quit >/dev/null 2>&1 || true
     screen -S redfish-frontend-pf -X quit >/dev/null 2>&1 || true
-    screen -L -dmS redfish-api-pf sh -c \
-      "kubectl -n '${NAMESPACE}' port-forward 'svc/${FULLNAME}-api' '${API_LOCAL_PORT}:8000' >/tmp/redfish-api-port-forward.log 2>&1"
-    screen -L -dmS redfish-frontend-pf sh -c \
-      "kubectl -n '${NAMESPACE}' port-forward 'svc/${FULLNAME}-frontend' '${FRONTEND_LOCAL_PORT}:3000' >/tmp/redfish-frontend-port-forward.log 2>&1"
+    (cd /tmp && screen -c /dev/null -dmS redfish-api-pf sh -c \
+      "kubectl -n '${NAMESPACE}' port-forward 'svc/${FULLNAME}-api' '${API_LOCAL_PORT}:8000' >/tmp/redfish-api-port-forward.log 2>&1")
+    (cd /tmp && screen -c /dev/null -dmS redfish-frontend-pf sh -c \
+      "kubectl -n '${NAMESPACE}' port-forward 'svc/${FULLNAME}-frontend' '${FRONTEND_LOCAL_PORT}:3000' >/tmp/redfish-frontend-port-forward.log 2>&1")
   else
     nohup kubectl -n "${NAMESPACE}" port-forward "svc/${FULLNAME}-api" "${API_LOCAL_PORT}:8000" \
       >/tmp/redfish-api-port-forward.log 2>&1 &
@@ -152,5 +152,8 @@ Bootstrap a live test login:
 Or use Local setup in the frontend with platform token
 local-kind-platform-admin-token. Then sign in as operator@example.com,
 tenant test, password local-test-password-12345.
+
+Run the repeatable API smoke test:
+  ./scripts/kind-smoke.py
 
 EOF

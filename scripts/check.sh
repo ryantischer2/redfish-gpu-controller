@@ -2,7 +2,7 @@
 set -euo pipefail
 
 PYTHONPYCACHEPREFIX="${PYTHONPYCACHEPREFIX:-/private/tmp/redfish_pycache}" \
-  python3 -m py_compile $(find backend/app -name "*.py")
+  python3 -m py_compile $(find backend/app scripts -name "*.py")
 
 if [ -x ".venv312/bin/python" ]; then
   .venv312/bin/python -m pytest backend/tests -q
