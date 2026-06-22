@@ -158,6 +158,23 @@ export type DashboardDefinition = {
   widgets: string[];
 };
 
+type ApiDashboardDefinition = {
+  id: string;
+  name: string;
+  visibility: string;
+  version: number;
+  definition: {
+    widgets?: {
+      id?: string;
+      type?: string;
+      title?: string;
+      dataset?: string;
+    }[];
+  };
+  is_draft: boolean;
+  updated_at: string;
+};
+
 export type AuditLog = {
   id: string;
   action: string;
@@ -413,11 +430,12 @@ export async function submitRedfishOperation(payload: {
 
 export async function loadControllerState() {
   const liveTenant = await hasLiveTenant();
-  const [endpointResponse, groups, jobs, auditLogs] = await Promise.all([
+  const [endpointResponse, groups, jobs, auditLogs, dashboardDrafts] = await Promise.all([
     apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
     apiGet<Group[]>("/api/v1/groups"),
     apiGet<Job[]>("/api/v1/jobs"),
-    apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25")
+    apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25"),
+    apiGet<ApiDashboardDefinition[]>("/api/v1/dashboards/drafts?limit=25")
   ]);
   const endpoints = Array.isArray(endpointResponse) ? endpointResponse : endpointResponse?.items;
   const liveCapabilitySnapshots = endpoints ? await loadCapabilitySnapshots(endpoints) : null;
@@ -432,7 +450,7 @@ export async function loadControllerState() {
     gpuInventory: liveTenant ? liveGpuInventory ?? [] : demoGpuInventory,
     firmwarePlans: liveTenant ? [] : demoFirmwarePlans,
     approvals: liveTenant ? [] : demoApprovals,
-    dashboards: liveTenant ? [] : demoDashboards,
+    dashboards: liveTenant ? (dashboardDrafts ?? []).map(toDashboardDefinition) : demoDashboards,
     auditLogs: auditLogs ?? [],
     usingDemoData: !liveTenant
   };
@@ -496,6 +514,19 @@ function toCapabilitySnapshot(snapshot: ApiCapabilitySnapshot, endpoint: Endpoin
     telemetryMetricCount: snapshot.telemetry_metric_count,
     addedMetrics: [],
     unknownActions: snapshot.unknown_actions.map((action) => action.name ?? "unknown action")
+  };
+}
+
+function toDashboardDefinition(dashboard: ApiDashboardDefinition): DashboardDefinition {
+  const widgets = dashboard.definition.widgets ?? [];
+  return {
+    id: dashboard.id,
+    name: dashboard.name,
+    validation: `${dashboard.visibility} draft · v${dashboard.version}`,
+    widgets:
+      widgets.length > 0
+        ? widgets.map((widget) => widget.title ?? widget.id ?? widget.type ?? "Widget")
+        : ["No widgets"]
   };
 }
 

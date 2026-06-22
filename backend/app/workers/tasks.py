@@ -22,6 +22,7 @@ from app.workers.celery_app import celery_app
 
 MAX_OPERATION_REQUESTS_PER_ENDPOINT = 8
 MAX_OPERATION_TOTAL_REQUESTS = MAX_OPERATION_ENDPOINTS * MAX_OPERATION_REQUESTS_PER_ENDPOINT
+_task_loop: asyncio.AbstractEventLoop | None = None
 
 
 @dataclass(frozen=True)
@@ -37,12 +38,20 @@ class PreparedOperationEndpoint:
 
 @celery_app.task(name="discovery.scan")
 def discovery_scan(job_id: str) -> dict:
-    return asyncio.run(_discovery_scan(uuid.UUID(job_id)))
+    return _run_async_task(_discovery_scan(uuid.UUID(job_id)))
 
 
 @celery_app.task(name="redfish.operation")
 def redfish_operation(job_id: str) -> dict:
-    return asyncio.run(_redfish_operation(uuid.UUID(job_id)))
+    return _run_async_task(_redfish_operation(uuid.UUID(job_id)))
+
+
+def _run_async_task(coro):
+    global _task_loop
+    if _task_loop is None or _task_loop.is_closed():
+        _task_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(_task_loop)
+    return _task_loop.run_until_complete(coro)
 
 
 async def _discovery_scan(job_id: uuid.UUID) -> dict:

@@ -56,6 +56,20 @@ wait_for_port_release() {
   return 1
 }
 
+stop_stale_redfish_port_forward() {
+  local port="$1"
+  local pids
+  pids="$(lsof -tiTCP:"${port}" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -z "${pids}" ]]; then
+    return 0
+  fi
+  while IFS= read -r pid; do
+    if ps -p "${pid}" -o command= | grep -q "kubectl .*port-forward .*${FULLNAME}"; then
+      kill "${pid}" >/dev/null 2>&1 || true
+    fi
+  done <<<"${pids}"
+}
+
 if ! kind get clusters | grep -qx "${CLUSTER_NAME}"; then
   kind create cluster --name "${CLUSTER_NAME}"
 fi
@@ -104,6 +118,8 @@ if [[ "${SKIP_SMOKE}" != "true" ]]; then
   if [[ "${KEEP_PORT_FORWARDS}" == "true" ]] && command -v screen >/dev/null 2>&1; then
     screen -S redfish-api-pf -X quit >/dev/null 2>&1 || true
     screen -S redfish-frontend-pf -X quit >/dev/null 2>&1 || true
+    stop_stale_redfish_port_forward "${API_LOCAL_PORT}"
+    stop_stale_redfish_port_forward "${FRONTEND_LOCAL_PORT}"
     wait_for_port_release "${API_LOCAL_PORT}" "kubectl"
     wait_for_port_release "${FRONTEND_LOCAL_PORT}" "kubectl"
     (cd /tmp && screen -c /dev/null -dmS redfish-api-pf sh -c \

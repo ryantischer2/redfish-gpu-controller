@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.planner import plan_user_message
@@ -117,6 +118,22 @@ async def create_dashboard_definition_draft(
     return {"id": dashboard.id, "definition": definition, "validation": {"ok": True}}
 
 
+@router.get("/dashboards/drafts")
+async def list_dashboard_definition_drafts(
+    _permission: None = Depends(require_permission("dashboard:write")),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    session: AsyncSession = Depends(session_dep),
+    limit: int = 50,
+) -> list[dict]:
+    result = await session.scalars(
+        select(DashboardDefinition)
+        .where(DashboardDefinition.tenant_id == tenant_id, DashboardDefinition.is_draft.is_(True))
+        .order_by(DashboardDefinition.updated_at.desc())
+        .limit(min(limit, 200))
+    )
+    return [_dashboard_response(dashboard) for dashboard in result]
+
+
 def _plan_response(plan: FirmwareUpdatePlan) -> dict:
     return {
         "id": plan.id,
@@ -127,4 +144,16 @@ def _plan_response(plan: FirmwareUpdatePlan) -> dict:
         "apply_time": plan.apply_time,
         "approval_required": plan.approval_required,
         "risk_summary": plan.risk_summary,
+    }
+
+
+def _dashboard_response(dashboard: DashboardDefinition) -> dict:
+    return {
+        "id": dashboard.id,
+        "name": dashboard.name,
+        "visibility": dashboard.visibility,
+        "version": dashboard.version,
+        "definition": dashboard.definition,
+        "is_draft": dashboard.is_draft,
+        "updated_at": dashboard.updated_at,
     }

@@ -33,6 +33,12 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 SIMULATOR_ADDRESS = os.environ.get("REDFISH_SIMULATOR_ADDRESS", f"{FULLNAME}-simulator")
 SIMULATOR_HOSTNAME = os.environ.get("REDFISH_SIMULATOR_HOSTNAME", "sim-dgx-h100-01")
 SIMULATOR_PORT = int(os.environ.get("REDFISH_SIMULATOR_PORT", "8080"))
+ENDPOINT_CREDENTIAL_PRIORITY = int(
+    os.environ.get(
+        "REDFISH_SMOKE_ENDPOINT_CREDENTIAL_PRIORITY",
+        str(-(int(RUN_ID) if RUN_ID.isdigit() else secrets.randbelow(1_000_000_000))),
+    )
+)
 
 
 class SmokeError(RuntimeError):
@@ -311,7 +317,7 @@ def main() -> int:
                 "username": "smoke-user",
                 "password": ENDPOINT_CREDENTIAL_PASSWORD,
                 "endpoint_id": endpoint["id"],
-                "priority": 10,
+                "priority": ENDPOINT_CREDENTIAL_PRIORITY,
             },
         )
         credential_preview = app.post(f"/api/v1/endpoints/{endpoint['id']}/credentials/preview", {})
