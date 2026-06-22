@@ -33,6 +33,15 @@ class SmokeError(RuntimeError):
     pass
 
 
+class HttpSmokeError(SmokeError):
+    def __init__(self, method: str, path: str, status_code: int, detail: str) -> None:
+        super().__init__(f"{method} {path} failed with HTTP {status_code}: {detail}")
+        self.method = method
+        self.path = path
+        self.status_code = status_code
+        self.detail = detail
+
+
 @dataclass
 class ApiClient:
     base_url: str
@@ -72,7 +81,7 @@ class ApiClient:
                 data = response.read()
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
-            raise SmokeError(f"{method} {path} failed with HTTP {exc.code}: {detail}") from exc
+            raise HttpSmokeError(method, path, exc.code, detail) from exc
         except urllib.error.URLError as exc:
             raise SmokeError(f"{method} {path} failed: {exc.reason}") from exc
 
@@ -128,10 +137,32 @@ def ensure_admin_membership(admin: ApiClient, tenant_id: str) -> dict[str, Any]:
     return membership
 
 
+def ensure_viewer_membership(admin: ApiClient, tenant_id: str, password: str) -> dict[str, Any]:
+    membership = admin.post(
+        f"/api/v1/tenants/{tenant_id}/memberships",
+        {
+            "email": f"smoke-viewer-{RUN_ID}@example.com",
+            "display_name": "Smoke Viewer",
+            "roles": ["viewer"],
+            "permissions": [],
+            "is_active": True,
+        },
+    )
+    admin.post(f"/api/v1/users/{membership['user_id']}/password", {"password": password})
+    return membership
+
+
 def login() -> dict[str, Any]:
     return ApiClient(API_BASE).post(
         "/api/v1/auth/login",
         {"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD, "tenant_slug": TENANT_SLUG},
+    )
+
+
+def login_user(email: str, password: str) -> dict[str, Any]:
+    return ApiClient(API_BASE).post(
+        "/api/v1/auth/login",
+        {"email": email, "password": password, "tenant_slug": TENANT_SLUG},
     )
 
 
@@ -203,6 +234,22 @@ def main() -> int:
             },
         )
         assert_true(operation_job.get("job_type") == "redfish.operation.advisory", f"unexpected job: {operation_job}")
+
+        step("Verifying viewer RBAC denies Redfish operation preview")
+        viewer_password = f"viewer-{secrets.token_urlsafe(18)}"
+        viewer_membership = ensure_viewer_membership(admin, tenant["id"], viewer_password)
+        viewer_token = login_user(viewer_membership["email"], viewer_password)
+        viewer = ApiClient(API_BASE, bearer_token=viewer_token["access_token"])
+        try:
+            viewer.post(
+                "/api/v1/jobs/operations/preview",
+                {"operation": "reset", "endpoint_ids": [endpoint["id"]], "parameters": {}},
+            )
+        except HttpSmokeError as exc:
+            assert_true(exc.status_code == 403, f"viewer operation preview returned HTTP {exc.status_code}")
+            assert_true("redfish:write" in exc.detail, f"viewer denial did not identify missing permission: {exc.detail}")
+        else:
+            raise SmokeError("viewer unexpectedly previewed a Redfish operation")
 
         step("Saving endpoint-scoped credential and previewing resolution")
         credential = app.post(
