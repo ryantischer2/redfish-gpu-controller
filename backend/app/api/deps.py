@@ -24,10 +24,11 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "discovery:write",
         "endpoint:read",
         "endpoint:write",
+        "firmware:plan:read",
         "job:read",
         "redfish:write",
     },
-    "viewer": {"audit:read", "capability:read", "endpoint:read", "job:read"},
+    "viewer": {"audit:read", "capability:read", "endpoint:read", "firmware:plan:read", "job:read"},
 }
 
 

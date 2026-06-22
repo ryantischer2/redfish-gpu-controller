@@ -81,6 +81,22 @@ async def create_firmware_update_plan(
     return _plan_response(plan)
 
 
+@router.get("/firmware/plans")
+async def list_firmware_update_plans(
+    _permission: None = Depends(require_permission("firmware:plan:read")),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    session: AsyncSession = Depends(session_dep),
+    limit: int = 100,
+) -> list[dict]:
+    result = await session.scalars(
+        select(FirmwareUpdatePlan)
+        .where(FirmwareUpdatePlan.tenant_id == tenant_id)
+        .order_by(FirmwareUpdatePlan.updated_at.desc())
+        .limit(min(limit, 500))
+    )
+    return [_plan_response(plan) for plan in result]
+
+
 @router.post("/dashboards/drafts")
 async def create_dashboard_definition_draft(
     payload: CreateDashboardDraftRequest,
@@ -144,6 +160,7 @@ def _plan_response(plan: FirmwareUpdatePlan) -> dict:
         "apply_time": plan.apply_time,
         "approval_required": plan.approval_required,
         "risk_summary": plan.risk_summary,
+        "updated_at": plan.updated_at,
     }
 
 

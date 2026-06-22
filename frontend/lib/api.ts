@@ -143,6 +143,22 @@ export type FirmwarePlan = {
   risk: string;
 };
 
+type ApiFirmwarePlan = {
+  id: string;
+  status: string;
+  component_class: string;
+  target_version: string;
+  target_device_ids: string[];
+  apply_time: string;
+  approval_required: boolean;
+  risk_summary: {
+    severity?: string;
+    reasons?: string[];
+    required_actions?: string[];
+  };
+  updated_at: string;
+};
+
 export type ApprovalRequest = {
   id: string;
   subject: string;
@@ -430,16 +446,18 @@ export async function submitRedfishOperation(payload: {
 
 export async function loadControllerState() {
   const liveTenant = await hasLiveTenant();
-  const [endpointResponse, groups, jobs, auditLogs, dashboardDrafts] = await Promise.all([
+  const [endpointResponse, groups, jobs, auditLogs, dashboardDrafts, firmwarePlanResponse] = await Promise.all([
     apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
     apiGet<Group[]>("/api/v1/groups"),
     apiGet<Job[]>("/api/v1/jobs"),
     apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25"),
-    apiGet<ApiDashboardDefinition[]>("/api/v1/dashboards/drafts?limit=25")
+    apiGet<ApiDashboardDefinition[]>("/api/v1/dashboards/drafts?limit=25"),
+    apiGet<ApiFirmwarePlan[]>("/api/v1/firmware/plans?limit=25")
   ]);
   const endpoints = Array.isArray(endpointResponse) ? endpointResponse : endpointResponse?.items;
   const liveCapabilitySnapshots = endpoints ? await loadCapabilitySnapshots(endpoints) : null;
   const liveGpuInventory = endpoints ? await loadGpuInventory(endpoints) : null;
+  const liveFirmwarePlans = (firmwarePlanResponse ?? []).map(toFirmwarePlan);
 
   return {
     endpoints: endpoints ?? demoEndpoints,
@@ -448,8 +466,8 @@ export async function loadControllerState() {
     agentSession: liveTenant ? liveAgentSession : demoAgentSession,
     capabilitySnapshots: liveTenant ? liveCapabilitySnapshots ?? [] : demoCapabilitySnapshots,
     gpuInventory: liveTenant ? liveGpuInventory ?? [] : demoGpuInventory,
-    firmwarePlans: liveTenant ? [] : demoFirmwarePlans,
-    approvals: liveTenant ? [] : demoApprovals,
+    firmwarePlans: liveTenant ? liveFirmwarePlans : demoFirmwarePlans,
+    approvals: liveTenant ? liveFirmwarePlans.filter(isApprovalRequest).map(toApprovalRequest) : demoApprovals,
     dashboards: liveTenant ? (dashboardDrafts ?? []).map(toDashboardDefinition) : demoDashboards,
     auditLogs: auditLogs ?? [],
     usingDemoData: !liveTenant
@@ -527,6 +545,37 @@ function toDashboardDefinition(dashboard: ApiDashboardDefinition): DashboardDefi
       widgets.length > 0
         ? widgets.map((widget) => widget.title ?? widget.id ?? widget.type ?? "Widget")
         : ["No widgets"]
+  };
+}
+
+function toFirmwarePlan(plan: ApiFirmwarePlan): FirmwarePlan {
+  const readiness = [
+    ...(plan.risk_summary.reasons ?? []),
+    ...(plan.risk_summary.required_actions ?? []),
+    `apply ${plan.apply_time.replaceAll("_", " ")}`
+  ];
+  return {
+    id: plan.id,
+    status: plan.status,
+    componentClass: plan.component_class,
+    targetVersion: plan.target_version,
+    targets: plan.target_device_ids.length,
+    readiness: readiness.length > 0 ? readiness : ["readiness pending"],
+    risk: plan.risk_summary.severity ?? "unknown"
+  };
+}
+
+function isApprovalRequest(plan: FirmwarePlan): boolean {
+  return plan.status === "awaiting_approval";
+}
+
+function toApprovalRequest(plan: FirmwarePlan): ApprovalRequest {
+  return {
+    id: `approval-${plan.id}`,
+    subject: `Firmware plan ${plan.id.slice(0, 8)}`,
+    severity: plan.risk,
+    affectedEndpoints: plan.targets,
+    requiredConfirmation: `Approve ${plan.componentClass} to ${plan.targetVersion}`
   };
 }
 

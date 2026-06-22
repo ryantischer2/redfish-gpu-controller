@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from jose import jwt
 
 from app.api.deps import auth_context_dep, platform_admin_dep, require_permission, tenant_id_dep
+from app.api.deps import _permissions_for_roles
 from app.api.routes.auth import login_for_access_token
 from app.core.config import get_settings
 from app.core.passwords import hash_password, verify_password
@@ -214,6 +215,16 @@ def test_auth_context_derives_permissions_from_membership_roles() -> None:
 
     assert "redfish:write" in context.permissions
     assert "redfish:operation:reset" in context.permissions
+
+
+def test_firmware_plan_read_permission_does_not_grant_create() -> None:
+    viewer_permissions = _permissions_for_roles(["viewer"])
+    operator_permissions = _permissions_for_roles(["operator"])
+
+    assert "firmware:plan:read" in viewer_permissions
+    assert "firmware:plan:read" in operator_permissions
+    assert "firmware:plan:create" not in viewer_permissions
+    assert "firmware:plan:create" not in operator_permissions
 
 
 def test_dev_header_mode_does_not_wildcard_real_bearer_auth(monkeypatch: pytest.MonkeyPatch) -> None:
