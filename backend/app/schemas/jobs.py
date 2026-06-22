@@ -1,23 +1,103 @@
+import ipaddress
+import re
 import uuid
 from datetime import datetime
 from typing import Literal
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.domain import JobStatus
 from app.schemas.common import OrmModel
 
 MAX_OPERATION_ENDPOINTS = 100
+DNS_NAME_PATTERN = re.compile(
+    r"^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(?:\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*\.?$"
+)
 
 
 class DiscoveryJobCreate(BaseModel):
-    cidrs: list[str] = Field(min_length=1)
-    schemes: list[str] = ["https", "http"]
-    ports: list[int] = [443, 80]
+    cidrs: list[str] = Field(default_factory=list, max_length=128)
+    addresses: list[str] = Field(default_factory=list, max_length=1024)
+    schemes: list[str] = Field(default_factory=lambda: ["https", "http"], max_length=4)
+    ports: list[int] = Field(default_factory=lambda: [443, 80], max_length=16)
     concurrency: int = Field(default=128, ge=1, le=2048)
     timeout_seconds: float = Field(default=3.0, ge=0.2, le=30.0)
     allow_insecure_tls: bool = False
-    assign_group_ids: list[uuid.UUID] = []
+    assign_group_ids: list[uuid.UUID] = Field(default_factory=list)
+
+    @field_validator("cidrs")
+    @classmethod
+    def normalize_cidrs(cls, values: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for value in values:
+            item = value.strip()
+            if not item:
+                continue
+            try:
+                network = ipaddress.ip_network(item, strict=False)
+            except ValueError as exc:
+                raise ValueError(f"invalid CIDR: {value}") from exc
+            normalized.append(str(network))
+        return list(dict.fromkeys(normalized))
+
+    @field_validator("addresses")
+    @classmethod
+    def normalize_addresses(cls, values: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for value in values:
+            item = value.strip()
+            if not item:
+                continue
+            parsed = urlparse(item)
+            if parsed.scheme or parsed.path not in ("", item) or parsed.params or parsed.query or parsed.fragment:
+                raise ValueError(f"address must be a host or IP literal without scheme, path, or query: {value}")
+            if ":" in item and not _is_ip_literal(item):
+                raise ValueError(f"address must not include a port: {value}")
+            if not _is_ip_literal(item) and not DNS_NAME_PATTERN.fullmatch(item):
+                raise ValueError(f"invalid address: {value}")
+            normalized.append(_canonical_address(item))
+        return list(dict.fromkeys(normalized))
+
+    @field_validator("schemes")
+    @classmethod
+    def normalize_schemes(cls, values: list[str]) -> list[str]:
+        normalized = [value.lower().strip() for value in values if value.strip()]
+        if any(value not in {"https", "http"} for value in normalized):
+            raise ValueError("schemes must be http or https")
+        return list(dict.fromkeys(normalized))
+
+    @field_validator("ports")
+    @classmethod
+    def validate_ports(cls, values: list[int]) -> list[int]:
+        if any(port < 1 or port > 65535 for port in values):
+            raise ValueError("ports must be between 1 and 65535")
+        return list(dict.fromkeys(values))
+
+    @model_validator(mode="after")
+    def require_scan_targets(self) -> "DiscoveryJobCreate":
+        if not self.cidrs and not self.addresses:
+            raise ValueError("at least one CIDR or address is required")
+        if not self.schemes:
+            raise ValueError("at least one scheme is required")
+        if not self.ports:
+            raise ValueError("at least one port is required")
+        return self
+
+
+def _is_ip_literal(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _canonical_address(value: str) -> str:
+    try:
+        return ipaddress.ip_address(value).compressed
+    except ValueError:
+        return value.rstrip(".").lower()
 
 
 class OperationJobCreate(BaseModel):

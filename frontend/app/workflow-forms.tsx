@@ -206,10 +206,18 @@ export function WorkflowForms({ groups, endpoints, testFixturesEnabled }: Workfl
       </form>
 
       <form className="form-block" id="subnet-discovery" action={discoveryAction}>
-        <h3>Subnet Discovery</h3>
+        <h3>Discovery</h3>
         <div className="field">
-          <label htmlFor="cidrs">CIDR</label>
-          <input id="cidrs" name="cidrs" placeholder="10.44.0.0/18" required />
+          <label htmlFor="cidrs">CIDRs</label>
+          <input id="cidrs" name="cidrs" placeholder="10.44.0.0/18" />
+        </div>
+        <div className="field">
+          <label htmlFor="addresses">Addresses</label>
+          <input
+            id="addresses"
+            name="addresses"
+            placeholder="bmc-01.example.com, 10.44.2.10"
+          />
         </div>
         <div className="field">
           <label htmlFor="ports">Ports</label>

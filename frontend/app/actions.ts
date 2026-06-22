@@ -306,18 +306,23 @@ export async function queueSubnetDiscovery(
   formData: FormData
 ): Promise<WorkflowActionState> {
   const cidrs = csvValues(value(formData, "cidrs"));
+  const addresses = csvValues(value(formData, "addresses"));
 
-  if (cidrs.length === 0) {
-    return { status: "error", message: "At least one CIDR is required." };
+  if (cidrs.length === 0 && addresses.length === 0) {
+    return { status: "error", message: "At least one CIDR or address is required." };
   }
 
   if (!(await hasLiveTenant())) {
-    return { status: "success", message: `Demo discovery queued for ${cidrs.join(", ")}.` };
+    return {
+      status: "success",
+      message: `Demo discovery queued for ${[...cidrs, ...addresses].join(", ")}.`
+    };
   }
 
   try {
     const job = await apiPostJson<Job>("/api/v1/jobs/discovery", {
       cidrs,
+      addresses,
       schemes: ["https", "http"],
       ports: csvNumbers(value(formData, "ports"), [443, 80]),
       concurrency: numericValue(formData, "concurrency", 128),

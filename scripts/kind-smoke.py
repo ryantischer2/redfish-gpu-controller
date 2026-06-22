@@ -21,12 +21,18 @@ TENANT_SLUG = os.environ.get("REDFISH_SMOKE_TENANT", "smoke")
 TENANT_NAME = os.environ.get("REDFISH_SMOKE_TENANT_NAME", "Smoke Test Tenant")
 ADMIN_EMAIL = os.environ.get("REDFISH_SMOKE_EMAIL", "smoke-operator@example.com")
 ADMIN_PASSWORD = os.environ.get("REDFISH_SMOKE_PASSWORD", f"smoke-{secrets.token_urlsafe(18)}")
+RELEASE_NAME = os.environ.get("RELEASE_NAME", "redfish")
+CHART_NAME = os.environ.get("CHART_NAME", "redfish-controller")
+FULLNAME = os.environ.get("REDFISH_HELM_FULLNAME", f"{RELEASE_NAME}-{CHART_NAME}")
 ENDPOINT_CREDENTIAL_PASSWORD = os.environ.get(
     "REDFISH_SMOKE_ENDPOINT_PASSWORD",
     f"endpoint-{secrets.token_urlsafe(18)}",
 )
 RUN_ID = os.environ.get("REDFISH_SMOKE_RUN_ID", str(int(time.time())))
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+SIMULATOR_ADDRESS = os.environ.get("REDFISH_SIMULATOR_ADDRESS", f"{FULLNAME}-simulator")
+SIMULATOR_HOSTNAME = os.environ.get("REDFISH_SIMULATOR_HOSTNAME", "sim-dgx-h100-01")
+SIMULATOR_PORT = int(os.environ.get("REDFISH_SIMULATOR_PORT", "8080"))
 
 
 class SmokeError(RuntimeError):
@@ -166,6 +172,43 @@ def login_user(email: str, password: str) -> dict[str, Any]:
     )
 
 
+def wait_for_job(app: ApiClient, job_id: str, *, timeout_seconds: int = 90) -> dict[str, Any]:
+    deadline = time.time() + timeout_seconds
+    last_job: dict[str, Any] | None = None
+    while time.time() < deadline:
+        jobs = app.get("/api/v1/jobs", params={"limit": 100})
+        last_job = next((job for job in jobs if job["id"] == job_id), None)
+        if last_job and last_job["status"] in {"succeeded", "failed"}:
+            return last_job
+        time.sleep(2)
+    raise SmokeError(f"job {job_id} did not finish; last status: {last_job}")
+
+
+def endpoint_items(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, dict) and isinstance(payload.get("items"), list):
+        return payload["items"]
+    if isinstance(payload, list):
+        return payload
+    raise SmokeError(f"unexpected endpoint response shape: {payload}")
+
+
+def wait_for_discovered_endpoint(
+    app: ApiClient,
+    *,
+    hostname: str,
+    address: str,
+    timeout_seconds: int = 30,
+) -> dict[str, Any]:
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        payload = app.get("/api/v1/endpoints", params={"q": hostname, "limit": 20})
+        for endpoint in endpoint_items(payload):
+            if endpoint["hostname"] == hostname and endpoint["address"] == address:
+                return endpoint
+        time.sleep(2)
+    raise SmokeError(f"discovered endpoint {hostname!r} at {address!r} was not visible")
+
+
 def main() -> int:
     try:
         require_local_api_base()
@@ -184,8 +227,6 @@ def main() -> int:
         app = ApiClient(API_BASE, bearer_token=token_response["access_token"])
 
         group_name = f"Smoke Group {RUN_ID}"
-        endpoint_hostname = f"smoke-bmc-{RUN_ID}"
-
         step("Creating endpoint group")
         group = app.post(
             "/api/v1/groups",
@@ -197,23 +238,34 @@ def main() -> int:
             },
         )
 
-        step("Creating manual endpoint")
-        endpoint = app.post(
-            "/api/v1/endpoints",
+        step(f"Discovering simulator endpoint at {SIMULATOR_ADDRESS}:{SIMULATOR_PORT}")
+        discovery_job = app.post(
+            "/api/v1/jobs/discovery",
             {
-                "hostname": endpoint_hostname,
-                "address": "10.254.0.25",
-                "scheme": "https",
-                "port": 443,
-                "verify_tls": False,
-                "group_ids": [group["id"]],
-                "labels": {"smoke_run": RUN_ID},
+                "addresses": [SIMULATOR_ADDRESS],
+                "schemes": ["http"],
+                "ports": [SIMULATOR_PORT],
+                "concurrency": 2,
+                "timeout_seconds": 3,
+                "allow_insecure_tls": False,
+                "assign_group_ids": [group["id"]],
             },
         )
+        assert_true(discovery_job.get("job_type") == "discovery.subnet_scan", f"unexpected job: {discovery_job}")
+        assert_true(not discovery_job.get("error"), f"discovery dispatch failed: {discovery_job.get('error')}")
 
-        step("Seeding local reset-capability fixture")
-        fixture = app.post(f"/api/v1/endpoints/{endpoint['id']}/test-fixtures/reset-capability", {})
-        assert_true(fixture.get("status") == "seeded", f"fixture not seeded: {fixture}")
+        discovery_job = wait_for_job(app, discovery_job["id"])
+        assert_true(discovery_job["status"] == "succeeded", f"discovery failed: {discovery_job}")
+        assert_true(discovery_job["result"].get("findings", 0) >= 1, f"no simulator findings: {discovery_job}")
+        assert_true(discovery_job["result"].get("graph_errors", 0) == 0, f"graph errors: {discovery_job}")
+        endpoint = wait_for_discovered_endpoint(
+            app,
+            hostname=SIMULATOR_HOSTNAME,
+            address=SIMULATOR_ADDRESS,
+        )
+        assert_true(endpoint["capabilities"].get("systems") is True, f"systems not detected: {endpoint}")
+        assert_true(endpoint["capabilities"].get("telemetry_service") is True, f"telemetry missing: {endpoint}")
+        assert_true(endpoint["labels"].get("platform") == "nvidia", f"NVIDIA label missing: {endpoint}")
 
         step("Previewing advisory reset operation")
         preview = app.post(
@@ -265,22 +317,6 @@ def main() -> int:
         credential_preview = app.post(f"/api/v1/endpoints/{endpoint['id']}/credentials/preview", {})
         assert_true(credential_preview.get("credential_id") == credential["id"], "endpoint credential did not resolve")
 
-        step("Queueing discovery job with self-signed TLS trust")
-        discovery_job = app.post(
-            "/api/v1/jobs/discovery",
-            {
-                "cidrs": ["127.0.0.1/32"],
-                "schemes": ["https"],
-                "ports": [443],
-                "concurrency": 1,
-                "timeout_seconds": 1,
-                "allow_insecure_tls": True,
-                "assign_group_ids": [group["id"]],
-            },
-        )
-        assert_true(discovery_job.get("job_type") == "discovery.subnet_scan", f"unexpected job: {discovery_job}")
-        assert_true(not discovery_job.get("error"), f"discovery dispatch failed: {discovery_job.get('error')}")
-
         step("Creating protected agent plan and dashboard draft")
         agent_plan = app.post("/api/v1/agent/plan", {"message": "Find smoke test NVIDIA GPU systems"})
         assert_true(agent_plan.get("tool_calls"), f"agent plan missing tool calls: {agent_plan}")
@@ -299,8 +335,6 @@ def main() -> int:
         required_audit = [
             ("agent.plan.create", "inventory_search"),
             ("credential.create", credential["id"]),
-            ("endpoint.create", endpoint["id"]),
-            ("endpoint.test_fixture.seed", endpoint["id"]),
             ("group.create", group["id"]),
             ("job.discovery.create", discovery_job["id"]),
             ("job.operation.create", operation_job["id"]),
@@ -337,6 +371,7 @@ def main() -> int:
                     "tenant_id": tenant["id"],
                     "tenant_slug": TENANT_SLUG,
                     "endpoint_id": endpoint["id"],
+                    "endpoint_hostname": endpoint["hostname"],
                     "group_id": group["id"],
                     "operation_job_id": operation_job["id"],
                     "discovery_job_id": discovery_job["id"],

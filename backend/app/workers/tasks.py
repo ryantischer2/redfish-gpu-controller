@@ -16,8 +16,8 @@ from app.services.audit import record_audit
 from app.services.inventory_persistence import persist_exploration_result
 from app.services.operation_resources import resource_payloads_for_operation
 from app.services.operation_safety import evaluate_operation_safety, operation_safety_payload
+from app.services.redfish import redfish_base_url, scan_targets
 from app.services.redfish_operations import RedfishOperationRequest, build_operation_requests, operation_target_plan
-from app.services.redfish import scan_targets
 from app.workers.celery_app import celery_app
 
 MAX_OPERATION_REQUESTS_PER_ENDPOINT = 8
@@ -62,6 +62,7 @@ async def _discovery_scan(job_id: uuid.UUID) -> dict:
                 concurrency=params.get("concurrency", 128),
                 timeout_seconds=params.get("timeout_seconds", 3.0),
                 verify_tls=not params.get("allow_insecure_tls", False),
+                addresses=params.get("addresses", []),
             )
 
             created = 0
@@ -97,6 +98,7 @@ async def _discovery_scan(job_id: uuid.UUID) -> dict:
                     )
                     session.add(endpoint)
                     created += 1
+                _apply_discovery_connection(endpoint, finding, verify_tls=not params.get("allow_insecure_tls", False))
                 endpoint.redfish_uuid = redfish_uuid
                 endpoint.vendor = service_root.get("Vendor")
                 endpoint.model = service_root.get("Product")
@@ -153,7 +155,7 @@ async def _discovery_scan(job_id: uuid.UUID) -> dict:
 async def _persist_endpoint_exploration(session, tenant_id: uuid.UUID, endpoint: Endpoint, params: dict) -> None:
     credential = await resolve_credential_for_endpoint(session, tenant_id, endpoint.id)
     client = DeterministicRedfishClient(
-        f"{endpoint.scheme}://{endpoint.address}:{endpoint.port}",
+        redfish_base_url(endpoint.scheme, endpoint.address, endpoint.port),
         verify_tls=endpoint.verify_tls,
         timeout_seconds=params.get("timeout_seconds", 3.0),
         auth=(credential.username, credential.password) if credential else None,
@@ -168,6 +170,13 @@ async def _persist_endpoint_exploration(session, tenant_id: uuid.UUID, endpoint:
         ),
     )
     await persist_exploration_result(session, tenant_id=tenant_id, endpoint=endpoint, result=result)
+
+
+def _apply_discovery_connection(endpoint: Endpoint, finding: dict, *, verify_tls: bool) -> None:
+    endpoint.address = finding["address"]
+    endpoint.scheme = finding["scheme"]
+    endpoint.port = finding["port"]
+    endpoint.verify_tls = verify_tls
 
 
 async def _redfish_operation(job_id: uuid.UUID) -> dict:
@@ -219,7 +228,7 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
                     PreparedOperationEndpoint(
                         endpoint_id=endpoint.id,
                         hostname=endpoint.hostname,
-                        base_url=f"{endpoint.scheme}://{endpoint.address}:{endpoint.port}",
+                        base_url=redfish_base_url(endpoint.scheme, endpoint.address, endpoint.port),
                         verify_tls=endpoint.verify_tls,
                         timeout_seconds=float(params.get("timeout_seconds", 10.0)),
                         auth=(credential.username, credential.password) if credential else None,

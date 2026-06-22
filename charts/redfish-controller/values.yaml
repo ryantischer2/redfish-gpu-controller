@@ -46,6 +46,12 @@ scheduler:
   replicas: 1
   resources: {}
 
+simulator:
+  enabled: false
+  image: redfish-controller-api:0.1.0
+  replicas: 1
+  resources: {}
+
 ingress:
   enabled: false
   className: ""

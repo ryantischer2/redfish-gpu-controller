@@ -9,7 +9,7 @@ A multi-tenant production web application for centrally managing Redfish endpoin
 - Next.js frontend shell for endpoint operations, groups, credentials, discovery, firmware, and bulk actions.
 - Celery worker scaffold for subnet discovery jobs.
 - Alembic schema with TimescaleDB hypertables for telemetry and events.
-- Helm chart with API, frontend, worker, scheduler, Redis, TimescaleDB, firmware PVC, ingress, secrets, and migration hook.
+- Helm chart with API, frontend, worker, scheduler, Redis, TimescaleDB, firmware PVC, ingress, secrets, migration hook, and an opt-in Redfish simulator for Kind testing.
 
 ## Local Backend
 
@@ -52,7 +52,7 @@ For local Kind testing, use the repo script:
 ./scripts/kind-dev.sh
 ```
 
-The script creates or reuses a Kind cluster named `redfish-dev`, builds the API and frontend images, loads them into Kind, and installs the chart with `charts/redfish-controller/values-kind.yaml`.
+The script creates or reuses a Kind cluster named `redfish-dev`, builds the API and frontend images, loads them into Kind, installs the chart with `charts/redfish-controller/values-kind.yaml`, starts local port-forwards, and runs the repeatable smoke test. The Kind values enable an in-cluster Redfish simulator service named `redfish-redfish-controller-simulator`.
 
 For Kind, open the frontend and use **Local setup** with platform token
 `local-kind-platform-admin-token`. This creates or reuses a tenant, creates a
@@ -64,18 +64,20 @@ Once signed in, the UI supports the local test path:
 2. Add a manual endpoint.
 3. Optionally seed the endpoint with the local reset-capability fixture when no real BMC is available.
 4. Store a tenant, group, or endpoint-scoped credential.
-5. Queue subnet discovery, including self-signed lab BMC TLS.
+5. Queue subnet discovery or direct address discovery, including self-signed lab BMC TLS.
 6. Preview and submit advisory Redfish operations.
 7. Check jobs and audit records from the dashboard.
 
 After `./scripts/kind-dev.sh` is running with its default local port-forwards,
-run the same readiness path from the command line:
+rerun the same readiness path from the command line:
 
 ```bash
 ./scripts/kind-smoke.py
 ```
 
-If you changed the API port, set `REDFISH_API_BASE`, for example
+The smoke script discovers the simulator through the API/worker path, verifies
+graph exploration persisted a reset action, previews an advisory reset, checks
+credential resolution, and verifies audit records. If you changed the API port, set `REDFISH_API_BASE`, for example
 `REDFISH_API_BASE=http://127.0.0.1:18001 ./scripts/kind-smoke.py`.
 The smoke script is intentionally limited to loopback targets unless
 `REDFISH_ALLOW_NON_LOCAL_SMOKE=true` is set for a disposable non-production

@@ -37,6 +37,10 @@ if command -v helm >/dev/null 2>&1; then
   fi
   rg -n "name: REDIS_URL" /tmp/redfish-controller-kind.yaml >/dev/null
   rg -n "startupProbe:" /tmp/redfish-controller-kind.yaml >/dev/null
+  rg -n "redfish-controller-simulator" /tmp/redfish-controller-kind.yaml >/dev/null
+  rg -n "app.redfish_simulator:app" /tmp/redfish-controller-kind.yaml >/dev/null
+  rg -n "containerPort: 8080" /tmp/redfish-controller-kind.yaml >/dev/null
+  rg -n "path: /redfish/v1/" /tmp/redfish-controller-kind.yaml >/dev/null
 elif [ "${ALLOW_MISSING_CHECK_TOOLS:-}" != "1" ]; then
   echo "helm is required for chart checks; set ALLOW_MISSING_CHECK_TOOLS=1 to skip" >&2
   exit 1

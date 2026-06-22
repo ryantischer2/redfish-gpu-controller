@@ -2,8 +2,11 @@ import asyncio
 import ipaddress
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 import httpx
+
+MAX_SCAN_TARGETS = 250_000
 
 
 @dataclass(frozen=True)
@@ -15,7 +18,20 @@ class RedfishProbeTarget:
 
     @property
     def service_root_url(self) -> str:
-        return f"{self.scheme}://{self.address}:{self.port}/redfish/v1/"
+        return f"{redfish_base_url(self.scheme, self.address, self.port)}/redfish/v1/"
+
+def redfish_netloc(address: str, port: int) -> str:
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        host = quote(address, safe=".-_~")
+    else:
+        host = f"[{parsed.compressed}]" if parsed.version == 6 else parsed.compressed
+    return f"{host}:{port}"
+
+
+def redfish_base_url(scheme: str, address: str, port: int) -> str:
+    return f"{scheme}://{redfish_netloc(address, port)}"
 
 
 class RedfishClient:
@@ -86,10 +102,13 @@ async def scan_targets(
     concurrency: int,
     timeout_seconds: float,
     verify_tls: bool = True,
+    addresses: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     client = RedfishClient(timeout_seconds=timeout_seconds)
     semaphore = asyncio.Semaphore(concurrency)
     results: list[dict[str, Any]] = []
+    max_pending = concurrency * 4
+    scheduled = 0
 
     async def probe_one(address: str, scheme: str, port: int) -> None:
         async with semaphore:
@@ -108,16 +127,35 @@ async def scan_targets(
                 )
 
     pending: set[asyncio.Task] = set()
+    seen_addresses: set[str] = set()
+
+    async def schedule(address: str) -> None:
+        nonlocal pending, scheduled
+        for scheme in schemes:
+            for port in ports:
+                scheduled += 1
+                if scheduled > MAX_SCAN_TARGETS:
+                    raise ValueError(f"scan exceeds maximum target count of {MAX_SCAN_TARGETS}")
+                pending.add(asyncio.create_task(probe_one(address, scheme, port)))
+                if len(pending) >= max_pending:
+                    done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    for task in done:
+                        task.result()
+
+    for address in addresses or []:
+        normalized = address.strip()
+        if normalized and normalized not in seen_addresses:
+            await schedule(normalized)
+            seen_addresses.add(normalized)
+
     for cidr in cidrs:
         network = ipaddress.ip_network(cidr, strict=False)
         for ip in network.hosts():
-            for scheme in schemes:
-                for port in ports:
-                    pending.add(asyncio.create_task(probe_one(str(ip), scheme, port)))
-                    if len(pending) >= concurrency * 4:
-                        done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-                        for task in done:
-                            task.result()
+            address = str(ip)
+            if address not in seen_addresses:
+                await schedule(address)
+                seen_addresses.add(address)
+
     if pending:
         await asyncio.gather(*pending)
     return results

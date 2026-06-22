@@ -51,6 +51,12 @@ jobs:
         run: helm lint charts/redfish-controller
       - name: Render Kind chart
         run: helm template redfish charts/redfish-controller -f charts/redfish-controller/values-kind.yaml >/tmp/redfish-kind.yaml
+      - name: Assert Kind simulator render
+        run: |
+          grep -q "redfish-controller-simulator" /tmp/redfish-kind.yaml
+          grep -q "app.redfish_simulator:app" /tmp/redfish-kind.yaml
+          grep -q "containerPort: 8080" /tmp/redfish-kind.yaml
+          grep -q "path: /redfish/v1/" /tmp/redfish-kind.yaml
       - name: Reject weak production chart values
         run: |
           if helm template redfish charts/redfish-controller --set config.environment=production >/tmp/redfish-prod.yaml 2>/tmp/redfish-prod.err; then

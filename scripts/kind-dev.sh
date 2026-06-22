@@ -43,6 +43,19 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 1
 fi
 
+wait_for_port_release() {
+  local port="$1"
+  local process_pattern="$2"
+  for _ in {1..10}; do
+    if ! lsof -nP -iTCP:"${port}" -sTCP:LISTEN 2>/dev/null | grep -q "${process_pattern}"; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "port ${port} is still held by ${process_pattern}; choose another port or stop the old listener" >&2
+  return 1
+}
+
 if ! kind get clusters | grep -qx "${CLUSTER_NAME}"; then
   kind create cluster --name "${CLUSTER_NAME}"
 fi
@@ -69,6 +82,7 @@ helm upgrade --install "${RELEASE_NAME}" charts/redfish-controller \
   --set api.image="${API_IMAGE}" \
   --set worker.image="${API_IMAGE}" \
   --set scheduler.image="${API_IMAGE}" \
+  --set simulator.image="${API_IMAGE}" \
   --set frontend.image="${FRONTEND_IMAGE}" \
   --set frontend.demoTenantId="${TENANT_ID}"
 
@@ -82,11 +96,16 @@ kubectl -n "${NAMESPACE}" rollout status "deployment/${FULLNAME}-redis" --timeou
 kubectl -n "${NAMESPACE}" rollout status "deployment/${FULLNAME}-api" --timeout="${WAIT_TIMEOUT}"
 kubectl -n "${NAMESPACE}" rollout status "deployment/${FULLNAME}-frontend" --timeout="${WAIT_TIMEOUT}"
 kubectl -n "${NAMESPACE}" rollout status "deployment/${FULLNAME}-worker" --timeout="${WAIT_TIMEOUT}"
+if kubectl -n "${NAMESPACE}" get deployment "${FULLNAME}-simulator" >/dev/null 2>&1; then
+  kubectl -n "${NAMESPACE}" rollout status "deployment/${FULLNAME}-simulator" --timeout="${WAIT_TIMEOUT}"
+fi
 
 if [[ "${SKIP_SMOKE}" != "true" ]]; then
   if [[ "${KEEP_PORT_FORWARDS}" == "true" ]] && command -v screen >/dev/null 2>&1; then
     screen -S redfish-api-pf -X quit >/dev/null 2>&1 || true
     screen -S redfish-frontend-pf -X quit >/dev/null 2>&1 || true
+    wait_for_port_release "${API_LOCAL_PORT}" "kubectl"
+    wait_for_port_release "${FRONTEND_LOCAL_PORT}" "kubectl"
     (cd /tmp && screen -c /dev/null -dmS redfish-api-pf sh -c \
       "kubectl -n '${NAMESPACE}' port-forward 'svc/${FULLNAME}-api' '${API_LOCAL_PORT}:8000' >/tmp/redfish-api-port-forward.log 2>&1")
     (cd /tmp && screen -c /dev/null -dmS redfish-frontend-pf sh -c \
@@ -112,6 +131,12 @@ if [[ "${SKIP_SMOKE}" != "true" ]]; then
   curl --fail --silent --show-error "http://127.0.0.1:${API_LOCAL_PORT}/healthz" >/dev/null
   curl --fail --silent --show-error "http://127.0.0.1:${API_LOCAL_PORT}/readyz" >/dev/null
   curl --fail --silent --show-error "http://127.0.0.1:${FRONTEND_LOCAL_PORT}/" >/dev/null
+
+  REDFISH_API_BASE="http://127.0.0.1:${API_LOCAL_PORT}" \
+    REDFISH_PLATFORM_ADMIN_TOKEN="local-kind-platform-admin-token" \
+    RELEASE_NAME="${RELEASE_NAME}" \
+    REDFISH_HELM_FULLNAME="${FULLNAME}" \
+    ./scripts/kind-smoke.py
 fi
 
 cat <<EOF
@@ -154,6 +179,6 @@ local-kind-platform-admin-token. Then sign in as operator@example.com,
 tenant test, password local-test-password-12345.
 
 Run the repeatable API smoke test:
-  ./scripts/kind-smoke.py
+  RELEASE_NAME="${RELEASE_NAME}" REDFISH_API_BASE="http://127.0.0.1:${API_LOCAL_PORT}" ./scripts/kind-smoke.py
 
 EOF

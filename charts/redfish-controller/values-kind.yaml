@@ -16,6 +16,10 @@ worker:
 scheduler:
   replicas: 0
 
+simulator:
+  enabled: true
+  replicas: 1
+
 secrets:
   jwtSecret: local-kind-jwt-secret-change-before-production
   credentialMasterKey: local-kind-credential-master-key-change-before-production
