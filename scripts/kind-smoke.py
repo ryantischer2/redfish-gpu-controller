@@ -337,13 +337,24 @@ def main() -> int:
         assert_true(dashboard.get("id"), f"dashboard draft missing id: {dashboard}")
 
         step("Creating firmware plan and verifying live plan list")
+        firmware_artifact = app.post(
+            "/api/v1/firmware/artifacts",
+            {
+                "name": f"Smoke Firmware Artifact {RUN_ID}",
+                "version": f"smoke-baseline-{RUN_ID}",
+                "source_type": "external_url",
+                "source_uri": f"https://firmware.example.invalid/smoke-{RUN_ID}.bin",
+                "compatibility": {"component_class": "gpu_tray"},
+            },
+        )
+        assert_true(firmware_artifact.get("id"), f"firmware artifact missing id: {firmware_artifact}")
         firmware_plan = app.post(
             "/api/v1/firmware/plans",
             {
                 "target_device_ids": [endpoint["id"]],
                 "component_class": "gpu_tray",
                 "target_version": f"smoke-baseline-{RUN_ID}",
-                "firmware_image_id": f"smoke-image-{RUN_ID}",
+                "firmware_image_id": firmware_artifact["id"],
                 "apply_time": "maintenance_window",
                 "maintenance_window_id": f"smoke-window-{RUN_ID}",
             },
@@ -368,6 +379,7 @@ def main() -> int:
             ("job.operation.create", operation_job["id"]),
             ("job.operation.preview", "reset"),
             ("dashboard.draft.create", dashboard["id"]),
+            ("firmware.artifact.create", firmware_artifact["id"]),
             ("firmware.plan.create", firmware_plan["id"]),
         ]
         missing_audit = [
@@ -405,6 +417,7 @@ def main() -> int:
                     "operation_job_id": operation_job["id"],
                     "discovery_job_id": discovery_job["id"],
                     "dashboard_id": dashboard["id"],
+                    "firmware_artifact_id": firmware_artifact["id"],
                     "firmware_plan_id": firmware_plan["id"],
                 },
                 indent=2,

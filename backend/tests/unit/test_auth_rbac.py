@@ -224,7 +224,9 @@ def test_firmware_plan_read_permission_does_not_grant_create() -> None:
     assert "firmware:plan:read" in viewer_permissions
     assert "firmware:plan:read" in operator_permissions
     assert "firmware:plan:create" not in viewer_permissions
-    assert "firmware:plan:create" not in operator_permissions
+    assert "firmware:artifact:write" not in viewer_permissions
+    assert "firmware:plan:create" in operator_permissions
+    assert "firmware:artifact:write" in operator_permissions
 
 
 def test_dev_header_mode_does_not_wildcard_real_bearer_auth(monkeypatch: pytest.MonkeyPatch) -> None:

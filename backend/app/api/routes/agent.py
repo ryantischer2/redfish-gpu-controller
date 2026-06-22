@@ -1,6 +1,8 @@
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,12 +15,20 @@ from app.agent.tool_schemas import (
 )
 from app.api.deps import actor_user_id_dep, require_permission, session_dep, tenant_id_dep
 from app.core.config import get_settings
-from app.models import DashboardDefinition, FirmwareUpdatePlan
+from app.models import DashboardDefinition, FirmwareArtifact, FirmwareUpdatePlan
 from app.services.audit import record_audit
 from app.services.dashboard_service import DashboardValidationError, create_dashboard_draft
 from app.services.firmware_planner import create_firmware_plan
 
 router = APIRouter()
+
+
+class FirmwareArtifactCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    version: str | None = Field(default=None, max_length=120)
+    source_type: Literal["external_url", "persistent_volume"] = "external_url"
+    source_uri: str = Field(min_length=1)
+    compatibility: dict = Field(default_factory=dict)
 
 
 @router.post("/agent/plan", response_model=AgentPlanResponse)
@@ -79,6 +89,48 @@ async def create_firmware_update_plan(
     await session.commit()
     await session.refresh(plan)
     return _plan_response(plan)
+
+
+@router.get("/firmware/artifacts")
+async def list_firmware_artifacts(
+    _permission: None = Depends(require_permission("firmware:artifact:read")),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    session: AsyncSession = Depends(session_dep),
+    limit: int = 100,
+) -> list[dict]:
+    result = await session.scalars(
+        select(FirmwareArtifact)
+        .where(FirmwareArtifact.tenant_id == tenant_id)
+        .order_by(FirmwareArtifact.updated_at.desc(), FirmwareArtifact.name)
+        .limit(min(limit, 500))
+    )
+    return [_artifact_response(artifact) for artifact in result]
+
+
+@router.post("/firmware/artifacts")
+async def create_firmware_artifact(
+    payload: FirmwareArtifactCreate,
+    _permission: None = Depends(require_permission("firmware:artifact:write")),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    session: AsyncSession = Depends(session_dep),
+) -> dict:
+    artifact = FirmwareArtifact(tenant_id=tenant_id, **payload.model_dump())
+    session.add(artifact)
+    await session.flush()
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="firmware.artifact.create",
+        resource_type="firmware_artifact",
+        resource_id=str(artifact.id),
+        sensitivity="high_risk",
+        after=payload.model_dump(mode="json"),
+    )
+    await session.commit()
+    await session.refresh(artifact)
+    return _artifact_response(artifact)
 
 
 @router.get("/firmware/plans")
@@ -173,4 +225,16 @@ def _dashboard_response(dashboard: DashboardDefinition) -> dict:
         "definition": dashboard.definition,
         "is_draft": dashboard.is_draft,
         "updated_at": dashboard.updated_at,
+    }
+
+
+def _artifact_response(artifact: FirmwareArtifact) -> dict:
+    return {
+        "id": artifact.id,
+        "name": artifact.name,
+        "version": artifact.version,
+        "source_type": artifact.source_type,
+        "source_uri": artifact.source_uri,
+        "compatibility": artifact.compatibility,
+        "updated_at": artifact.updated_at,
     }

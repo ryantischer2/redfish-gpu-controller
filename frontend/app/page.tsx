@@ -130,7 +130,7 @@ export default async function Home() {
                   <a className="button" href="#redfish-operation" title="Run a bulk Redfish operation">
                     <Boxes size={16} /> Bulk Action
                   </a>
-                  <a className="button" href="#approvals" title="Upload firmware artifact">
+                  <a className="button" href="#firmware-plan" title="Draft firmware plan">
                     <Upload size={16} /> Firmware
                   </a>
                 </div>

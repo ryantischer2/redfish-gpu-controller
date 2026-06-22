@@ -71,6 +71,11 @@ function formValues(formData: FormData, key: string): string[] {
     .filter(Boolean);
 }
 
+function uuidValues(raw: string): string[] {
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  return csvValues(raw).filter((item) => uuidPattern.test(item));
+}
+
 function redfishOperationValue(raw: string): RedfishOperationName | null {
   const allowed: RedfishOperationName[] = [
     "power_on",
@@ -442,6 +447,66 @@ export async function createDashboardDraftAction(
     });
     revalidatePath("/");
     return { status: "success", message: `Dashboard draft created: ${response?.id ?? "ready"}.` };
+  } catch (error) {
+    return errorState(error);
+  }
+}
+
+export async function createFirmwarePlanAction(
+  _previousState: WorkflowActionState,
+  formData: FormData
+): Promise<WorkflowActionState> {
+  const selectedEndpointIds = formValues(formData, "target_device_ids");
+  const manualEndpointIds = uuidValues(value(formData, "manual_target_device_ids"));
+  const endpointIds = Array.from(new Set([...selectedEndpointIds, ...manualEndpointIds]));
+  const componentClass = value(formData, "component_class");
+  const targetVersion = value(formData, "target_version");
+  const artifactName = value(formData, "artifact_name");
+  const artifactVersion = value(formData, "artifact_version");
+  const artifactUri = value(formData, "artifact_uri");
+  const applyTime = value(formData, "apply_time");
+  const maintenanceWindowId = value(formData, "maintenance_window_id");
+
+  if (endpointIds.length === 0) {
+    return { status: "error", message: "Select at least one endpoint for the firmware plan." };
+  }
+  if (!componentClass || !targetVersion || !artifactName || !artifactUri || !applyTime) {
+    return { status: "error", message: "Component, target version, artifact name, artifact URI, and apply time are required." };
+  }
+  if (value(formData, "manual_target_device_ids") && manualEndpointIds.length === 0) {
+    return { status: "error", message: "Manual endpoint IDs must be UUIDs separated by commas." };
+  }
+  if (applyTime === "maintenance_window" && !maintenanceWindowId) {
+    return { status: "error", message: "Maintenance window is required for maintenance-window plans." };
+  }
+  if (!(await hasLiveTenant())) {
+    return { status: "success", message: `Demo firmware plan drafted for ${endpointIds.length} endpoint(s).` };
+  }
+
+  try {
+    const artifact = await apiPostJson<{ id?: string }>("/api/v1/firmware/artifacts", {
+      name: artifactName,
+      version: artifactVersion || targetVersion,
+      source_type: "external_url",
+      source_uri: artifactUri,
+      compatibility: { component_class: componentClass }
+    });
+    if (!artifact?.id) {
+      return { status: "error", message: "Firmware artifact was not created." };
+    }
+    const response = await apiPostJson<{ id?: string; status?: string }>("/api/v1/firmware/plans", {
+      target_device_ids: endpointIds,
+      component_class: componentClass,
+      target_version: targetVersion,
+      firmware_image_id: artifact.id,
+      apply_time: applyTime,
+      maintenance_window_id: maintenanceWindowId || null
+    });
+    revalidatePath("/");
+    return {
+      status: "success",
+      message: `Firmware plan ${response?.id ?? "created"} is ${response?.status ?? "queued for review"}.`
+    };
   } catch (error) {
     return errorState(error);
   }

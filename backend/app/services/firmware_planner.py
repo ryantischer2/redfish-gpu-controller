@@ -23,13 +23,12 @@ async def create_firmware_plan(
     if set(endpoints) != set(target_ids):
         raise ValueError("one or more firmware plan targets are not in this tenant")
 
-    firmware_image_id = (
-        uuid.UUID(request.firmware_image_id) if _looks_like_uuid(request.firmware_image_id) else None
-    )
-    if firmware_image_id:
-        artifact = await session.get(FirmwareArtifact, firmware_image_id)
-        if not artifact or artifact.tenant_id != tenant_id:
-            raise ValueError("firmware image is not in this tenant")
+    if not _looks_like_uuid(request.firmware_image_id):
+        raise ValueError("firmware image id must be an artifact UUID")
+    firmware_image_id = uuid.UUID(request.firmware_image_id)
+    artifact = await session.get(FirmwareArtifact, firmware_image_id)
+    if not artifact or artifact.tenant_id != tenant_id:
+        raise ValueError("firmware image is not in this tenant")
 
     plan_data = request.model_dump(mode="json")
     policy = evaluate_firmware_plan_policy(plan_data)

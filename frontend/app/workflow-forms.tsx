@@ -7,6 +7,7 @@ import {
   createCredentialCandidate,
   createDashboardDraftAction,
   createEndpointGroup,
+  createFirmwarePlanAction,
   createManualEndpoint,
   importEndpointCsv,
   previewRedfishOperationAction,
@@ -75,6 +76,10 @@ export function WorkflowForms({ groups, endpoints, testFixturesEnabled }: Workfl
   const [agentState, agentAction, agentPending] = useActionState(createAgentPlanAction, initialWorkflowActionState);
   const [dashboardState, dashboardAction, dashboardPending] = useActionState(
     createDashboardDraftAction,
+    initialWorkflowActionState
+  );
+  const [firmwarePlanState, firmwarePlanAction, firmwarePlanPending] = useActionState(
+    createFirmwarePlanAction,
     initialWorkflowActionState
   );
   const [operationPreviewState, operationPreviewAction, operationPreviewPending] = useActionState(
@@ -324,6 +329,76 @@ export function WorkflowForms({ groups, endpoints, testFixturesEnabled }: Workfl
           <FormStatus message={fixtureState.message} status={fixtureState.status} />
         </form>
       ) : null}
+
+      <form className="form-block" id="firmware-plan" action={firmwarePlanAction}>
+        <h3>Firmware Plan</h3>
+        <div className="field">
+          <label htmlFor="firmware-component-class">Component</label>
+          <select id="firmware-component-class" name="component_class" defaultValue="gpu_tray">
+            <option value="gpu_tray">GPU tray</option>
+            <option value="bmc">BMC</option>
+            <option value="bios">BIOS</option>
+            <option value="erot">EROT</option>
+            <option value="nvlink_switch">NVLink switch</option>
+            <option value="firmware">Generic firmware</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="firmware-target-version">Target version</label>
+          <input id="firmware-target-version" name="target_version" placeholder="Q3-baseline" required />
+        </div>
+        <div className="field">
+          <label htmlFor="firmware-artifact-name">Artifact name</label>
+          <input id="firmware-artifact-name" name="artifact_name" placeholder="DGX GPU tray bundle" required />
+        </div>
+        <div className="field">
+          <label htmlFor="firmware-artifact-version">Artifact version</label>
+          <input id="firmware-artifact-version" name="artifact_version" placeholder="24.09.1" />
+        </div>
+        <div className="field">
+          <label htmlFor="firmware-artifact-uri">Artifact URI</label>
+          <input id="firmware-artifact-uri" name="artifact_uri" placeholder="https://repo.example/fw.bin" required />
+        </div>
+        <div className="field">
+          <label htmlFor="firmware-apply-time">Apply time</label>
+          <select id="firmware-apply-time" name="apply_time" defaultValue="maintenance_window">
+            <option value="maintenance_window">Maintenance window</option>
+            <option value="on_reset">On reset</option>
+            <option value="immediate">Immediate</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="maintenance-window-id">Maintenance window</label>
+          <input id="maintenance-window-id" name="maintenance_window_id" placeholder="mw-2026-q3-ring1" />
+        </div>
+        <div className="field">
+          <label htmlFor="manual-target-device-ids">Additional endpoint IDs</label>
+          <input
+            id="manual-target-device-ids"
+            name="manual_target_device_ids"
+            placeholder="uuid-1, uuid-2"
+          />
+        </div>
+        <div className="endpoint-picker">
+          {endpoints.length === 0 ? (
+            <span className="subtle">Add or discover endpoints before drafting firmware plans.</span>
+          ) : (
+            endpoints.slice(0, 8).map((endpoint) => (
+              <label className="check-row" key={endpoint.id}>
+                <input name="target_device_ids" type="checkbox" value={endpoint.id} />
+                <span>
+                  {endpoint.hostname}
+                  <small>{endpoint.vendor ?? "Unknown"} · {endpoint.status}</small>
+                </span>
+              </label>
+            ))
+          )}
+        </div>
+        <button className="button primary" title="Create firmware plan" disabled={firmwarePlanPending}>
+          <Zap size={16} /> {firmwarePlanPending ? "Drafting" : "Draft Plan"}
+        </button>
+        <FormStatus message={firmwarePlanState.message} status={firmwarePlanState.status} />
+      </form>
 
       <form className="form-block" id="agent-request" action={agentAction}>
         <h3>Agent Request</h3>
