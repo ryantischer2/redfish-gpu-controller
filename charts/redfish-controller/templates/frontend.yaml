@@ -35,6 +35,10 @@ spec:
               value: "http://{{ include "redfish-controller.fullname" . }}-api:8000"
             - name: NEXT_PUBLIC_DEMO_TENANT_ID
               value: {{ .Values.frontend.demoTenantId | quote }}
+            - name: LOCAL_SETUP_ENABLED
+              value: {{ .Values.frontend.localSetupEnabled | quote }}
+            - name: TEST_FIXTURES_ENABLED
+              value: {{ .Values.frontend.testFixturesEnabled | quote }}
           readinessProbe:
             tcpSocket:
               port: http

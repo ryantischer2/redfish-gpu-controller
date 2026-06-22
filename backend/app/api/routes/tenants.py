@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import Select, select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import optional_actor_user_id_dep, platform_admin_dep, require_permission, session_dep, tenant_id_dep
@@ -21,6 +21,11 @@ async def create_tenant(
     session: AsyncSession = Depends(session_dep),
     actor_user_id: uuid.UUID | None = Depends(optional_actor_user_id_dep),
 ) -> Tenant:
+    existing = await session.scalar(
+        select(Tenant).where(or_(Tenant.name == payload.name, Tenant.slug == payload.slug))
+    )
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="tenant name or slug already exists")
     tenant = Tenant(name=payload.name, slug=payload.slug)
     session.add(tenant)
     await session.flush()

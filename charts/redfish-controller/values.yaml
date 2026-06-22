@@ -33,6 +33,8 @@ frontend:
   replicas: 2
   resources: {}
   demoTenantId: ""
+  localSetupEnabled: "false"
+  testFixturesEnabled: "false"
 
 worker:
   image: redfish-controller-api:0.1.0
@@ -94,6 +96,7 @@ config:
   defaultScanTimeoutSeconds: "3"
   jobDispatchEnabled: "true"
   devHeaderAuthEnabled: "false"
+  testFixturesEnabled: "false"
   redfishOperationExecutionEnabled: "false"
   redfishOperationConcurrency: "8"
   eventIngestSecret: ""

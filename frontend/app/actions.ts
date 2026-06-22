@@ -6,13 +6,19 @@ import {
   apiPostForm,
   apiPostJson,
   controllerSessionCookieNames,
+  getControllerSession,
   hasLiveTenant,
   loginToController,
+  platformGet,
+  platformPostJson,
   previewRedfishOperation,
   submitRedfishOperation,
   type Job,
   type RedfishOperationName,
-  type RedfishOperationPreview
+  type RedfishOperationPreview,
+  type Tenant,
+  type TenantMembership,
+  type LoginResult
 } from "@/lib/api";
 
 export type WorkflowActionState = {
@@ -106,6 +112,48 @@ function errorState(error: unknown): WorkflowActionState {
   };
 }
 
+async function setSessionCookies(result: LoginResult): Promise<void> {
+  const cookieStore = await cookies();
+  const names = controllerSessionCookieNames();
+  const expires = new Date(result.expires_at);
+  const secure = process.env.NODE_ENV === "production";
+  cookieStore.set(names.accessTokenCookie, result.access_token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    path: "/",
+    expires
+  });
+  cookieStore.set(names.sessionTenantCookie, result.tenant_id, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    path: "/",
+    expires
+  });
+  cookieStore.set(names.sessionUserCookie, result.user_id, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    path: "/",
+    expires
+  });
+  cookieStore.set(names.sessionRolesCookie, result.roles.join(","), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    path: "/",
+    expires
+  });
+  cookieStore.set(names.sessionExpiresCookie, result.expires_at, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    path: "/",
+    expires
+  });
+}
+
 export async function loginController(
   _previousState: WorkflowActionState,
   formData: FormData
@@ -124,47 +172,64 @@ export async function loginController(
       password,
       tenant_slug: tenant
     });
-    const cookieStore = await cookies();
-    const names = controllerSessionCookieNames();
-    const expires = new Date(result.expires_at);
-    const secure = process.env.NODE_ENV === "production";
-    cookieStore.set(names.accessTokenCookie, result.access_token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure,
-      path: "/",
-      expires
-    });
-    cookieStore.set(names.sessionTenantCookie, result.tenant_id, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure,
-      path: "/",
-      expires
-    });
-    cookieStore.set(names.sessionUserCookie, result.user_id, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure,
-      path: "/",
-      expires
-    });
-    cookieStore.set(names.sessionRolesCookie, result.roles.join(","), {
-      httpOnly: true,
-      sameSite: "lax",
-      secure,
-      path: "/",
-      expires
-    });
-    cookieStore.set(names.sessionExpiresCookie, result.expires_at, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure,
-      path: "/",
-      expires
-    });
+    await setSessionCookies(result);
     revalidatePath("/");
     return { status: "success", message: "Signed in." };
+  } catch (error) {
+    return errorState(error);
+  }
+}
+
+export async function bootstrapTenantAdmin(
+  _previousState: WorkflowActionState,
+  formData: FormData
+): Promise<WorkflowActionState> {
+  if (process.env.LOCAL_SETUP_ENABLED !== "true") {
+    return { status: "error", message: "Local setup is disabled for this deployment." };
+  }
+
+  const tenantName = value(formData, "tenant_name");
+  const tenantSlug = value(formData, "tenant_slug").toLowerCase();
+  const email = value(formData, "email").toLowerCase();
+  const displayName = value(formData, "display_name");
+  const password = value(formData, "password");
+  const platformToken = value(formData, "platform_token");
+
+  if (!tenantName || !tenantSlug || !email || !displayName || !password || !platformToken) {
+    return { status: "error", message: "Tenant, user, password, and platform token are required." };
+  }
+  if (!/^[a-z0-9-]{2,80}$/.test(tenantSlug)) {
+    return { status: "error", message: "Tenant slug must use lowercase letters, numbers, and hyphens." };
+  }
+  if (password.length < 12) {
+    return { status: "error", message: "Password must be at least 12 characters." };
+  }
+
+  try {
+    const tenants = await platformGet<Tenant[]>("/api/v1/tenants", platformToken);
+    let tenant = tenants.find((item) => item.slug === tenantSlug);
+    if (!tenant) {
+      tenant = await platformPostJson<Tenant>("/api/v1/tenants", {
+        name: tenantName,
+        slug: tenantSlug
+      }, platformToken);
+    }
+    const membership = await platformPostJson<TenantMembership>(`/api/v1/tenants/${tenant.id}/memberships`, {
+      email,
+      display_name: displayName,
+      roles: ["tenant_admin"],
+      permissions: [],
+      is_active: true
+    }, platformToken);
+    await platformPostJson(`/api/v1/users/${membership.user_id}/password`, { password }, platformToken);
+    const login = await loginToController({
+      email,
+      password,
+      tenant_slug: tenant.slug
+    });
+    await setSessionCookies(login);
+    revalidatePath("/");
+    return { status: "success", message: `Tenant ${tenant.slug} is ready and signed in.` };
   } catch (error) {
     return errorState(error);
   }
@@ -210,6 +275,32 @@ export async function createManualEndpoint(
   }
 }
 
+export async function createEndpointGroup(
+  _previousState: WorkflowActionState,
+  formData: FormData
+): Promise<WorkflowActionState> {
+  const name = value(formData, "name");
+  const description = value(formData, "description");
+  if (!name) {
+    return { status: "error", message: "Group name is required." };
+  }
+  if (!(await hasLiveTenant())) {
+    return { status: "success", message: `Demo group staged: ${name}.` };
+  }
+  try {
+    await apiPostJson("/api/v1/groups", {
+      name,
+      description: description || null,
+      source: "manual",
+      labels: {}
+    });
+    revalidatePath("/");
+    return { status: "success", message: `Group created: ${name}.` };
+  } catch (error) {
+    return errorState(error);
+  }
+}
+
 export async function queueSubnetDiscovery(
   _previousState: WorkflowActionState,
   formData: FormData
@@ -249,6 +340,7 @@ export async function createCredentialCandidate(
   const username = value(formData, "username");
   const password = value(formData, "password");
   const groupId = value(formData, "group_id");
+  const endpointId = value(formData, "endpoint_id");
 
   if (!name || !username || !password) {
     return { status: "error", message: "Name, username, and password are required." };
@@ -264,10 +356,87 @@ export async function createCredentialCandidate(
       username,
       password,
       group_id: groupId || null,
+      endpoint_id: endpointId || null,
       priority: numericValue(formData, "priority", 100)
     });
     revalidatePath("/");
     return { status: "success", message: `Credential saved: ${name}.` };
+  } catch (error) {
+    return errorState(error);
+  }
+}
+
+export async function seedResetFixture(
+  _previousState: WorkflowActionState,
+  formData: FormData
+): Promise<WorkflowActionState> {
+  if (process.env.TEST_FIXTURES_ENABLED !== "true") {
+    return { status: "error", message: "Test fixtures are disabled for this deployment." };
+  }
+
+  const endpointId = value(formData, "endpoint_id");
+  if (!endpointId) {
+    return { status: "error", message: "Choose an endpoint to seed." };
+  }
+  if (!(await hasLiveTenant())) {
+    return { status: "success", message: "Demo fixture seeded." };
+  }
+  try {
+    await apiPostJson(`/api/v1/endpoints/${endpointId}/test-fixtures/reset-capability`, {});
+    revalidatePath("/");
+    return { status: "success", message: "Reset preview fixture seeded for endpoint." };
+  } catch (error) {
+    return errorState(error);
+  }
+}
+
+export async function createAgentPlanAction(
+  _previousState: WorkflowActionState,
+  formData: FormData
+): Promise<WorkflowActionState> {
+  const prompt = value(formData, "prompt");
+  if (!prompt) {
+    return { status: "error", message: "Prompt is required." };
+  }
+  if (!(await hasLiveTenant())) {
+    return { status: "success", message: "Demo agent plan drafted." };
+  }
+  try {
+    const response = await apiPostJson<{ tool_calls?: unknown[] }>("/api/v1/agent/plan", {
+      message: prompt
+    });
+    revalidatePath("/");
+    return {
+      status: "success",
+      message: `Agent plan ready with ${response?.tool_calls?.length ?? 0} tool call${
+        response?.tool_calls?.length === 1 ? "" : "s"
+      }.`
+    };
+  } catch (error) {
+    return errorState(error);
+  }
+}
+
+export async function createDashboardDraftAction(
+  _previousState: WorkflowActionState,
+  formData: FormData
+): Promise<WorkflowActionState> {
+  const request = value(formData, "request");
+  if (!request) {
+    return { status: "error", message: "Dashboard request is required." };
+  }
+  if (!(await hasLiveTenant())) {
+    return { status: "success", message: "Demo dashboard draft created." };
+  }
+  const session = await getControllerSession();
+  try {
+    const response = await apiPostJson<{ id?: string }>("/api/v1/dashboards/drafts", {
+      user_request: request,
+      owner: session?.userId ?? "operator",
+      visibility: "private"
+    });
+    revalidatePath("/");
+    return { status: "success", message: `Dashboard draft created: ${response?.id ?? "ready"}.` };
   } catch (error) {
     return errorState(error);
   }

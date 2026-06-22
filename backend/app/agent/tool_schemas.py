@@ -88,7 +88,7 @@ class PolicyDecision(BaseModel):
 
 class AgentMessageRequest(BaseModel):
     message: str
-    tenant_id: str
+    tenant_id: str | None = None
     user_id: str | None = None
 
 
@@ -105,4 +105,3 @@ class AgentPlanResponse(BaseModel):
     response: str
     tool_calls: list[PlannedToolCall]
     policy: PolicyDecision | None = None
-

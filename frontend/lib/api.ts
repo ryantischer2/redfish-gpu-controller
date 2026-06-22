@@ -158,6 +158,38 @@ export type DashboardDefinition = {
   widgets: string[];
 };
 
+export type AuditLog = {
+  id: string;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  result: string;
+  sensitivity: string;
+  created_at: string;
+};
+
+export type Tenant = {
+  id: string;
+  name: string;
+  slug: string;
+  status: "active" | "suspended";
+  retention_policy: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TenantMembership = {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  email: string;
+  display_name: string;
+  roles: string[];
+  permissions: string[];
+  created_at: string;
+  updated_at: string;
+};
+
 export type LoginResult = {
   access_token: string;
   token_type: "bearer";
@@ -197,6 +229,14 @@ async function apiHeaders(extra?: Record<string, string>): Promise<Record<string
     headers.Authorization = `Bearer ${bearerToken}`;
   } else if (tenantId) {
     headers["X-Tenant-ID"] = tenantId;
+  }
+  return headers;
+}
+
+function platformHeaders(platformAdminToken: string, extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  if (platformAdminToken) {
+    headers["X-Platform-Admin-Token"] = platformAdminToken;
   }
   return headers;
 }
@@ -253,6 +293,34 @@ export async function apiPostForm<T>(path: string, body: FormData): Promise<T | 
     throw new Error(await apiErrorMessage(response));
   }
 
+  return response.json();
+}
+
+export async function platformGet<T>(path: string, platformAdminToken: string): Promise<T> {
+  const response = await fetch(`${apiBase}${path}`, {
+    headers: platformHeaders(platformAdminToken),
+    cache: "no-store"
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response));
+  }
+  return response.json();
+}
+
+export async function platformPostJson<T>(
+  path: string,
+  payload: Record<string, unknown>,
+  platformAdminToken: string
+): Promise<T> {
+  const response = await fetch(`${apiBase}${path}`, {
+    method: "POST",
+    headers: platformHeaders(platformAdminToken, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+    cache: "no-store"
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response));
+  }
   return response.json();
 }
 
@@ -345,10 +413,11 @@ export async function submitRedfishOperation(payload: {
 
 export async function loadControllerState() {
   const liveTenant = await hasLiveTenant();
-  const [endpointResponse, groups, jobs] = await Promise.all([
+  const [endpointResponse, groups, jobs, auditLogs] = await Promise.all([
     apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
     apiGet<Group[]>("/api/v1/groups"),
-    apiGet<Job[]>("/api/v1/jobs")
+    apiGet<Job[]>("/api/v1/jobs"),
+    apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25")
   ]);
   const endpoints = Array.isArray(endpointResponse) ? endpointResponse : endpointResponse?.items;
   const liveCapabilitySnapshots = endpoints ? await loadCapabilitySnapshots(endpoints) : null;
@@ -364,6 +433,7 @@ export async function loadControllerState() {
     firmwarePlans: liveTenant ? [] : demoFirmwarePlans,
     approvals: liveTenant ? [] : demoApprovals,
     dashboards: liveTenant ? [] : demoDashboards,
+    auditLogs: auditLogs ?? [],
     usingDemoData: !liveTenant
   };
 }

@@ -58,7 +58,7 @@ select {
   gap: 6px;
 }
 
-.nav button {
+.nav a {
   border: 0;
   background: transparent;
   color: #dbeafe;
@@ -68,9 +68,10 @@ select {
   padding: 10px;
   border-radius: 6px;
   text-align: left;
+  text-decoration: none;
 }
 
-.nav button:first-child {
+.nav a:first-child {
   background: #23415f;
 }
 
@@ -86,6 +87,17 @@ select {
 
 .auth-box {
   gap: 8px;
+}
+
+.auth-form {
+  display: grid;
+  gap: 8px;
+}
+
+.setup-form {
+  border-top: 1px solid #34465f;
+  margin-top: 6px;
+  padding-top: 10px;
 }
 
 .auth-box label {
@@ -148,12 +160,18 @@ select {
   align-items: center;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
 }
 
 .button.primary {
   background: var(--blue);
   color: white;
   border-color: var(--blue);
+}
+
+.compact-check {
+  min-height: 36px;
+  align-items: center;
 }
 
 .content {

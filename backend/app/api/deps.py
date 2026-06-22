@@ -111,8 +111,6 @@ def optional_actor_user_id_dep(
 
 def platform_admin_dep(x_platform_admin_token: str | None = Header(default=None)) -> None:
     settings = get_settings()
-    if settings.environment != "production" and settings.dev_header_auth_enabled and not settings.platform_admin_token:
-        return
     if not settings.platform_admin_token:
         raise HTTPException(status_code=503, detail="platform admin authentication is not configured")
     if not x_platform_admin_token or not hmac.compare_digest(
@@ -139,6 +137,7 @@ def require_permission(permission: str):
             return
 
         context = await auth_context_dep(
+            authorization=authorization,
             tenant_id=tenant_id,
             actor_user_id=actor_user_id,
             session=session,
@@ -150,12 +149,13 @@ def require_permission(permission: str):
 
 
 async def auth_context_dep(
+    authorization: str | None = Header(default=None),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> AuthContext:
     settings = get_settings()
-    if settings.environment != "production" and settings.dev_header_auth_enabled:
+    if settings.environment != "production" and settings.dev_header_auth_enabled and not authorization:
         return AuthContext(tenant_id=tenant_id, actor_user_id=actor_user_id, permissions=frozenset({"*"}))
     if actor_user_id is None:
         raise HTTPException(status_code=401, detail="authenticated user is required")

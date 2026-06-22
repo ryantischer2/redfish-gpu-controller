@@ -3,11 +3,15 @@
 import { useActionState } from "react";
 import { Bot, DatabaseZap, FileUp, KeyRound, PlayCircle, ScrollText, ShieldCheck, Zap } from "lucide-react";
 import {
+  createAgentPlanAction,
   createCredentialCandidate,
+  createDashboardDraftAction,
+  createEndpointGroup,
   createManualEndpoint,
   importEndpointCsv,
   previewRedfishOperationAction,
   queueSubnetDiscovery,
+  seedResetFixture,
   submitRedfishOperationAction
 } from "./actions";
 import type { OperationActionState, WorkflowActionState } from "./actions";
@@ -16,6 +20,7 @@ import type { Endpoint, Group, RedfishOperationName } from "@/lib/api";
 type WorkflowFormsProps = {
   groups: Group[];
   endpoints: Endpoint[];
+  testFixturesEnabled: boolean;
 };
 
 const initialWorkflowActionState: WorkflowActionState = {
@@ -51,7 +56,7 @@ function FormStatus({ message, status }: { message: string; status: string }) {
   );
 }
 
-export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
+export function WorkflowForms({ groups, endpoints, testFixturesEnabled }: WorkflowFormsProps) {
   const [endpointState, endpointAction, endpointPending] = useActionState(
     createManualEndpoint,
     initialWorkflowActionState
@@ -60,11 +65,18 @@ export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
     queueSubnetDiscovery,
     initialWorkflowActionState
   );
+  const [groupState, groupAction, groupPending] = useActionState(createEndpointGroup, initialWorkflowActionState);
   const [credentialState, credentialAction, credentialPending] = useActionState(
     createCredentialCandidate,
     initialWorkflowActionState
   );
   const [csvState, csvAction, csvPending] = useActionState(importEndpointCsv, initialWorkflowActionState);
+  const [fixtureState, fixtureAction, fixturePending] = useActionState(seedResetFixture, initialWorkflowActionState);
+  const [agentState, agentAction, agentPending] = useActionState(createAgentPlanAction, initialWorkflowActionState);
+  const [dashboardState, dashboardAction, dashboardPending] = useActionState(
+    createDashboardDraftAction,
+    initialWorkflowActionState
+  );
   const [operationPreviewState, operationPreviewAction, operationPreviewPending] = useActionState(
     previewRedfishOperationAction,
     initialOperationActionState
@@ -77,7 +89,7 @@ export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
 
   return (
     <section className="forms" aria-label="Primary workflows">
-      <form className="form-block operation-block" action={operationPreviewAction}>
+      <form className="form-block operation-block" id="redfish-operation" action={operationPreviewAction}>
         <div className="operation-heading">
           <div>
             <h3>Redfish Operation Preview</h3>
@@ -155,7 +167,7 @@ export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
         </form>
       ) : null}
 
-      <form className="form-block" action={endpointAction}>
+      <form className="form-block" id="manual-endpoint" action={endpointAction}>
         <h3>Manual Endpoint</h3>
         <div className="field">
           <label htmlFor="hostname">Hostname</label>
@@ -177,7 +189,23 @@ export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
         <FormStatus message={endpointState.message} status={endpointState.status} />
       </form>
 
-      <form className="form-block" action={discoveryAction}>
+      <form className="form-block" id="create-group" action={groupAction}>
+        <h3>Endpoint Group</h3>
+        <div className="field">
+          <label htmlFor="group-name">Name</label>
+          <input id="group-name" name="name" placeholder="Lab BMCs" required />
+        </div>
+        <div className="field">
+          <label htmlFor="group-description">Description</label>
+          <input id="group-description" name="description" placeholder="Local test discovery cohort" />
+        </div>
+        <button className="button primary" title="Create endpoint group" disabled={groupPending}>
+          <DatabaseZap size={16} /> {groupPending ? "Creating" : "Create Group"}
+        </button>
+        <FormStatus message={groupState.message} status={groupState.status} />
+      </form>
+
+      <form className="form-block" id="subnet-discovery" action={discoveryAction}>
         <h3>Subnet Discovery</h3>
         <div className="field">
           <label htmlFor="cidrs">CIDR</label>
@@ -187,6 +215,21 @@ export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
           <label htmlFor="ports">Ports</label>
           <input id="ports" name="ports" placeholder="443,80,8443" defaultValue="443,80,8443" />
         </div>
+        <div className="field">
+          <label htmlFor="assign-group">Assign group</label>
+          <select id="assign-group" name="assign_group_id">
+            <option value="">No group</option>
+            {groups.map((group) => (
+              <option value={group.id} key={group.id}>
+                {group.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <label className="check-row compact-check" htmlFor="allow-insecure-tls">
+          <input id="allow-insecure-tls" name="allow_insecure_tls" type="checkbox" />
+          <span>Allow self-signed lab BMC certificates</span>
+        </label>
         <input type="hidden" name="concurrency" value="128" />
         <input type="hidden" name="timeout_seconds" value="3" />
         <button className="button primary" title="Start discovery" disabled={discoveryPending}>
@@ -195,7 +238,7 @@ export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
         <FormStatus message={discoveryState.message} status={discoveryState.status} />
       </form>
 
-      <form className="form-block" action={credentialAction}>
+      <form className="form-block" id="credential-candidate" action={credentialAction}>
         <h3>Credential Candidate</h3>
         <div className="field">
           <label htmlFor="credential-name">Name</label>
@@ -208,6 +251,17 @@ export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
             {groups.map((group) => (
               <option value={group.id} key={group.id}>
                 {group.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="credential-endpoint">Endpoint override</label>
+          <select id="credential-endpoint" name="endpoint_id">
+            <option value="">No endpoint override</option>
+            {endpoints.map((endpoint) => (
+              <option value={endpoint.id} key={endpoint.id}>
+                {endpoint.hostname}
               </option>
             ))}
           </select>
@@ -230,7 +284,7 @@ export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
         <FormStatus message={credentialState.message} status={credentialState.status} />
       </form>
 
-      <form className="form-block" action={csvAction}>
+      <form className="form-block" id="csv-import" action={csvAction}>
         <h3>CSV Import</h3>
         <div className="field">
           <label htmlFor="csv-file">File</label>
@@ -242,27 +296,50 @@ export function WorkflowForms({ groups, endpoints }: WorkflowFormsProps) {
         <FormStatus message={csvState.message} status={csvState.status} />
       </form>
 
-      <div className="form-block">
+      {testFixturesEnabled ? (
+        <form className="form-block" id="test-fixture" action={fixtureAction}>
+          <h3>Local Test Fixture</h3>
+          <div className="field">
+            <label htmlFor="fixture-endpoint">Endpoint</label>
+            <select id="fixture-endpoint" name="endpoint_id">
+              <option value="">Choose endpoint</option>
+              {endpoints.map((endpoint) => (
+                <option value={endpoint.id} key={endpoint.id}>
+                  {endpoint.hostname}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button className="button primary" title="Seed local Redfish reset capability" disabled={fixturePending}>
+            <ShieldCheck size={16} /> {fixturePending ? "Seeding" : "Seed Reset Fixture"}
+          </button>
+          <FormStatus message={fixtureState.message} status={fixtureState.status} />
+        </form>
+      ) : null}
+
+      <form className="form-block" id="agent-request" action={agentAction}>
         <h3>Agent Request</h3>
         <div className="field">
           <label htmlFor="agent">Prompt</label>
-          <input id="agent" placeholder="Show DGX systems below firmware baseline" />
+          <input id="agent" name="prompt" placeholder="Show DGX systems below firmware baseline" />
         </div>
-        <button className="button primary" title="Create a safe agent plan">
-          <Bot size={16} /> Plan
+        <button className="button primary" title="Create a safe agent plan" disabled={agentPending}>
+          <Bot size={16} /> {agentPending ? "Planning" : "Plan"}
         </button>
-      </div>
+        <FormStatus message={agentState.message} status={agentState.status} />
+      </form>
 
-      <div className="form-block">
+      <form className="form-block" id="dashboard-draft" action={dashboardAction}>
         <h3>Dashboard Draft</h3>
         <div className="field">
           <label htmlFor="dashboard">Request</label>
-          <input id="dashboard" placeholder="GPU firmware compliance by site" />
+          <input id="dashboard" name="request" placeholder="GPU firmware compliance by site" />
         </div>
-        <button className="button primary" title="Draft constrained dashboard DSL">
-          <ScrollText size={16} /> Draft
+        <button className="button primary" title="Draft constrained dashboard DSL" disabled={dashboardPending}>
+          <ScrollText size={16} /> {dashboardPending ? "Drafting" : "Draft"}
         </button>
-      </div>
+        <FormStatus message={dashboardState.message} status={dashboardState.status} />
+      </form>
     </section>
   );
 }

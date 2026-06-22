@@ -10,6 +10,7 @@ data:
   DEFAULT_SCAN_TIMEOUT_SECONDS: {{ .Values.config.defaultScanTimeoutSeconds | quote }}
   JOB_DISPATCH_ENABLED: {{ .Values.config.jobDispatchEnabled | quote }}
   DEV_HEADER_AUTH_ENABLED: {{ .Values.config.devHeaderAuthEnabled | quote }}
+  TEST_FIXTURES_ENABLED: {{ .Values.config.testFixturesEnabled | quote }}
   REDFISH_OPERATION_EXECUTION_ENABLED: {{ .Values.config.redfishOperationExecutionEnabled | quote }}
   REDFISH_OPERATION_CONCURRENCY: {{ .Values.config.redfishOperationConcurrency | quote }}
   FIRMWARE_STORAGE_PATH: "/var/lib/redfish-controller/firmware"

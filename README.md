@@ -54,18 +54,40 @@ For local Kind testing, use the repo script:
 
 The script creates or reuses a Kind cluster named `redfish-dev`, builds the API and frontend images, loads them into Kind, and installs the chart with `charts/redfish-controller/values-kind.yaml`.
 
-To bootstrap a local user and test against live API data:
+For Kind, open the frontend and use **Local setup** with platform token
+`local-kind-platform-admin-token`. This creates or reuses a tenant, creates a
+tenant admin user, sets the local password, and signs you in.
+
+Once signed in, the UI supports the local test path:
+
+1. Create an endpoint group.
+2. Add a manual endpoint.
+3. Optionally seed the endpoint with the local reset-capability fixture when no real BMC is available.
+4. Store a tenant, group, or endpoint-scoped credential.
+5. Queue subnet discovery, including self-signed lab BMC TLS.
+6. Preview and submit advisory Redfish operations.
+7. Check jobs and audit records from the dashboard.
+
+For scripted setup:
 
 ```bash
-kubectl -n redfish-controller port-forward svc/redfish-redfish-controller-api 8000:8000
-TENANT_ID="$(curl -s -X POST http://localhost:8000/api/v1/tenants \
+kubectl -n redfish-controller port-forward svc/redfish-redfish-controller-api 8001:8000
+TENANT_ID="$(curl -s http://localhost:8001/api/v1/tenants \
+  -H 'X-Platform-Admin-Token: local-kind-platform-admin-token' \
+  | python3 -c 'import json,sys; tenants=json.load(sys.stdin); print(next((t["id"] for t in tenants if t["slug"]=="test"), ""))')"
+if [ -z "$TENANT_ID" ]; then
+  TENANT_ID="$(curl -s -X POST http://localhost:8001/api/v1/tenants \
   -H 'Content-Type: application/json' \
+  -H 'X-Platform-Admin-Token: local-kind-platform-admin-token' \
   -d '{"name":"Test Tenant","slug":"test"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
-USER_ID="$(curl -s -X POST "http://localhost:8000/api/v1/tenants/${TENANT_ID}/memberships" \
+fi
+USER_ID="$(curl -s -X POST "http://localhost:8001/api/v1/tenants/${TENANT_ID}/memberships" \
   -H 'Content-Type: application/json' \
+  -H 'X-Platform-Admin-Token: local-kind-platform-admin-token' \
   -d '{"email":"operator@example.com","display_name":"Operator","roles":["tenant_admin"],"permissions":[]}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["user_id"])')"
-curl -s -X POST "http://localhost:8000/api/v1/users/${USER_ID}/password" \
+curl -s -X POST "http://localhost:8001/api/v1/users/${USER_ID}/password" \
   -H 'Content-Type: application/json' \
+  -H 'X-Platform-Admin-Token: local-kind-platform-admin-token' \
   -d '{"password":"local-test-password-12345"}'
 ```
 

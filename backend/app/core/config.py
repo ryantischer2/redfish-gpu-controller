@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     job_dispatch_enabled: bool = Field(True, validation_alias="JOB_DISPATCH_ENABLED")
     dashboard_builder_enabled: bool = Field(True, validation_alias="DASHBOARD_BUILDER_ENABLED")
     dev_header_auth_enabled: bool = Field(False, validation_alias="DEV_HEADER_AUTH_ENABLED")
+    test_fixtures_enabled: bool = Field(False, validation_alias="TEST_FIXTURES_ENABLED")
     event_ingest_secret: str | None = Field(None, validation_alias="EVENT_INGEST_SECRET")
     platform_admin_token: str | None = Field(None, validation_alias="PLATFORM_ADMIN_TOKEN")
     access_token_ttl_minutes: int = Field(480, validation_alias="ACCESS_TOKEN_TTL_MINUTES")

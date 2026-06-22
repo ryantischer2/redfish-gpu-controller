@@ -33,6 +33,7 @@ export default async function Home() {
     firmwarePlans,
     approvals,
     dashboards,
+    auditLogs,
     usingDemoData
   } = await loadControllerState();
   const session = await getControllerSession();
@@ -40,6 +41,8 @@ export default async function Home() {
   const degraded = endpoints.filter((endpoint) => endpoint.status === "degraded").length;
   const unreachable = endpoints.filter((endpoint) => endpoint.status === "unreachable").length;
   const gpuSystems = endpoints.filter((endpoint) => endpoint.labels.platform === "nvidia").length;
+  const localSetupEnabled = process.env.LOCAL_SETUP_ENABLED === "true";
+  const testFixturesEnabled = process.env.TEST_FIXTURES_ENABLED === "true";
 
   return (
     <main className="shell">
@@ -49,35 +52,35 @@ export default async function Home() {
           Redfish Controller
         </div>
         <nav className="nav" aria-label="Primary navigation">
-          <button title="Endpoint inventory">
+          <a href="#endpoints" title="Endpoint inventory">
             <Network size={18} /> Endpoints
-          </button>
-          <button title="Agent planner">
+          </a>
+          <a href="#agent-request" title="Agent planner">
             <Bot size={18} /> Agent
-          </button>
-          <button title="Endpoint groups">
+          </a>
+          <a href="#groups" title="Endpoint groups">
             <Layers3 size={18} /> Groups
-          </button>
-          <button title="NVIDIA GPU inventory">
+          </a>
+          <a href="#gpu-inventory" title="NVIDIA GPU inventory">
             <Gauge size={18} /> GPU Inventory
-          </button>
-          <button title="Credential vault">
+          </a>
+          <a href="#credential-candidate" title="Credential vault">
             <KeyRound size={18} /> Credentials
-          </button>
-          <button title="Firmware approvals">
+          </a>
+          <a href="#approvals" title="Firmware approvals">
             <TriangleAlert size={18} /> Approvals
-          </button>
-          <button title="Dashboards and reports">
+          </a>
+          <a href="#dashboard-draft" title="Dashboards and reports">
             <ChartNoAxesColumn size={18} /> Reports
-          </button>
-          <button title="Discovery and polling jobs">
+          </a>
+          <a href="#jobs" title="Discovery and polling jobs">
             <Activity size={18} /> Jobs
-          </button>
-          <button title="Audit log">
+          </a>
+          <a href="#audit" title="Audit log">
             <ShieldCheck size={18} /> Audit
-          </button>
+          </a>
         </nav>
-        <AuthPanel session={session} usingDemoData={usingDemoData} />
+        <AuthPanel session={session} usingDemoData={usingDemoData} localSetupEnabled={localSetupEnabled} />
       </aside>
 
       <section className="workspace">
@@ -87,15 +90,15 @@ export default async function Home() {
             <span className="subtle">Inventory, discovery, credentials, firmware, and Redfish actions</span>
           </div>
           <div className="toolbar">
-            <button className="button" title="Import endpoints from CSV">
+            <a className="button" href="#csv-import" title="Import endpoints from CSV">
               <FileUp size={17} /> CSV Import
-            </button>
-            <button className="button" title="Refresh selected endpoints">
+            </a>
+            <a className="button" href="/" title="Refresh dashboard data">
               <RefreshCcw size={17} /> Refresh
-            </button>
-            <button className="button primary" title="Create a discovery job">
+            </a>
+            <a className="button primary" href="#subnet-discovery" title="Create a discovery job">
               <PlayCircle size={17} /> Discover
-            </button>
+            </a>
           </div>
         </header>
 
@@ -120,16 +123,16 @@ export default async function Home() {
           </section>
 
           <section className="grid">
-            <div className="panel">
+            <div className="panel" id="endpoints">
               <div className="panel-header">
                 <h2>Endpoints</h2>
                 <div className="toolbar">
-                  <button className="button" title="Run a bulk Redfish operation">
+                  <a className="button" href="#redfish-operation" title="Run a bulk Redfish operation">
                     <Boxes size={16} /> Bulk Action
-                  </button>
-                  <button className="button" title="Upload firmware artifact">
+                  </a>
+                  <a className="button" href="#approvals" title="Upload firmware artifact">
                     <Upload size={16} /> Firmware
-                  </button>
+                  </a>
                 </div>
               </div>
               <div className="table-wrap">
@@ -201,7 +204,7 @@ export default async function Home() {
             </div>
 
             <div className="side-stack">
-              <div className="panel">
+              <div className="panel" id="agent-plan">
                 <div className="panel-header">
                   <h2>Agent Plan</h2>
                   <span className="subtle">{agentSession.intent}</span>
@@ -225,7 +228,7 @@ export default async function Home() {
                 </div>
               </div>
 
-              <div className="panel">
+              <div className="panel" id="groups">
                 <div className="panel-header">
                   <h2>Groups</h2>
                   <span className="subtle">{groups.length} active</span>
@@ -242,7 +245,7 @@ export default async function Home() {
                 </div>
               </div>
 
-              <div className="panel">
+              <div className="panel" id="jobs">
                 <div className="panel-header">
                   <h2>Jobs</h2>
                   <span className="subtle">Live queue</span>
@@ -265,7 +268,7 @@ export default async function Home() {
           </section>
 
           <section className="grid">
-            <div className="panel">
+            <div className="panel" id="gpu-inventory">
               <div className="panel-header">
                 <h2>NVIDIA GPU Inventory</h2>
                 <span className="subtle">Normalized plugin view</span>
@@ -323,7 +326,7 @@ export default async function Home() {
             </div>
 
             <div className="side-stack">
-              <div className="panel">
+              <div className="panel" id="capabilities">
                 <div className="panel-header">
                   <h2>Capabilities</h2>
                   <span className="subtle">Snapshots and diffs</span>
@@ -363,7 +366,7 @@ export default async function Home() {
           </section>
 
           <section className="grid">
-            <div className="panel">
+            <div className="panel" id="firmware-plans">
               <div className="panel-header">
                 <h2>Firmware Plans</h2>
                 <span className="subtle">Drafts, readiness, and task tracking</span>
@@ -397,7 +400,7 @@ export default async function Home() {
             </div>
 
             <div className="side-stack">
-              <div className="panel">
+              <div className="panel" id="approvals">
                 <div className="panel-header">
                   <h2>Approvals</h2>
                   <span className="subtle">High-risk queue</span>
@@ -422,7 +425,7 @@ export default async function Home() {
                 </div>
               </div>
 
-              <div className="panel">
+              <div className="panel" id="dashboard-draft">
                 <div className="panel-header">
                   <h2>Dashboards & Reports</h2>
                   <span className="subtle">Constrained DSL</span>
@@ -453,7 +456,52 @@ export default async function Home() {
             </div>
           </section>
 
-          <WorkflowForms groups={groups} endpoints={endpoints} />
+          <section className="grid">
+            <div className="panel" id="audit">
+              <div className="panel-header">
+                <h2>Audit Log</h2>
+                <span className="subtle">{auditLogs.length} recent records</span>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Action</th>
+                      <th>Resource</th>
+                      <th>Result</th>
+                      <th>Sensitivity</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={5}>
+                          <span className="subtle">No audit records yet.</span>
+                        </td>
+                      </tr>
+                    ) : (
+                      auditLogs.map((entry) => (
+                        <tr key={entry.id}>
+                          <td>{new Date(entry.created_at).toLocaleString()}</td>
+                          <td>{entry.action}</td>
+                          <td>
+                            {entry.resource_type}
+                            <br />
+                            <span className="subtle">{entry.resource_id ?? "tenant"}</span>
+                          </td>
+                          <td>{entry.result}</td>
+                          <td>{entry.sensitivity}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <WorkflowForms groups={groups} endpoints={endpoints} testFixturesEnabled={testFixturesEnabled} />
         </div>
       </section>
     </main>

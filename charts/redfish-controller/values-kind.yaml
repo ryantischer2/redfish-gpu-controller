@@ -7,6 +7,8 @@ api:
 frontend:
   replicas: 1
   demoTenantId: ""
+  localSetupEnabled: "true"
+  testFixturesEnabled: "true"
 
 worker:
   replicas: 1
@@ -17,7 +19,7 @@ scheduler:
 secrets:
   jwtSecret: local-kind-jwt-secret-change-before-production
   credentialMasterKey: local-kind-credential-master-key-change-before-production
-  platformAdminToken: ""
+  platformAdminToken: local-kind-platform-admin-token
   databasePassword: redfish
   redisPassword: ""
 
@@ -38,7 +40,8 @@ config:
   defaultScanTimeoutSeconds: "3"
   jobDispatchEnabled: "true"
   devHeaderAuthEnabled: "true"
+  testFixturesEnabled: "true"
   redfishOperationExecutionEnabled: "false"
   redfishOperationConcurrency: "4"
-  eventIngestSecret: ""
+  eventIngestSecret: "local-kind-event-ingest-secret"
   corsAllowedOrigins: "http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:3001"

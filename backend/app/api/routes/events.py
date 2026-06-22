@@ -54,11 +54,14 @@ async def receive_redfish_event(
 @router.websocket("/ws/{tenant_id}")
 async def websocket_updates(websocket: WebSocket, tenant_id: uuid.UUID) -> None:
     settings = get_settings()
-    if settings.environment == "production":
-        token = websocket.query_params.get("token")
-        if not settings.event_ingest_secret or not token or not hmac.compare_digest(token, settings.event_ingest_secret):
+    token = websocket.query_params.get("token")
+    if settings.event_ingest_secret:
+        if not token or not hmac.compare_digest(token, settings.event_ingest_secret):
             await websocket.close(code=1008)
             return
+    elif settings.environment == "production":
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     await websocket.send_json(
         {

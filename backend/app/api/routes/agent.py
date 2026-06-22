@@ -21,10 +21,31 @@ router = APIRouter()
 
 
 @router.post("/agent/plan", response_model=AgentPlanResponse)
-async def create_agent_plan(payload: AgentMessageRequest) -> AgentPlanResponse:
+async def create_agent_plan(
+    payload: AgentMessageRequest,
+    _permission: None = Depends(require_permission("capability:read")),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    session: AsyncSession = Depends(session_dep),
+) -> AgentPlanResponse:
     if not get_settings().agent_enabled:
         raise HTTPException(status_code=403, detail="agent is disabled")
-    return plan_user_message(payload.message)
+    response = plan_user_message(payload.message)
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="agent.plan.create",
+        resource_type="agent_plan",
+        resource_id=response.intent,
+        after={
+            "message": payload.message,
+            "intent": response.intent,
+            "tool_calls": [tool.model_dump(mode="json") for tool in response.tool_calls],
+        },
+    )
+    await session.commit()
+    return response
 
 
 @router.post("/firmware/plans")

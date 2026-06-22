@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 from jose import jwt
 
-from app.api.deps import auth_context_dep, require_permission, tenant_id_dep
+from app.api.deps import auth_context_dep, platform_admin_dep, require_permission, tenant_id_dep
 from app.api.routes.auth import login_for_access_token
 from app.core.config import get_settings
 from app.core.passwords import hash_password, verify_password
@@ -214,6 +214,74 @@ def test_auth_context_derives_permissions_from_membership_roles() -> None:
 
     assert "redfish:write" in context.permissions
     assert "redfish:operation:reset" in context.permissions
+
+
+def test_dev_header_mode_does_not_wildcard_real_bearer_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    user = User(
+        id=uuid.uuid4(),
+        email="operator@example.com",
+        display_name="Operator",
+        is_active=True,
+        is_platform_admin=False,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            auth_context_dep(
+                authorization="Bearer real-token-present",
+                tenant_id=tenant_id,
+                actor_user_id=user.id,
+                session=FakeAuthSession(user, None),
+            )
+        )
+
+    assert exc.value.status_code == 403
+
+
+def test_permission_dependency_dev_bearer_does_not_wildcard_missing_membership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    user = User(
+        id=uuid.uuid4(),
+        email="operator@example.com",
+        display_name="Operator",
+        is_active=True,
+        is_platform_admin=False,
+    )
+    dependency = require_permission("redfish:write")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            dependency(
+                authorization="Bearer real-token-present",
+                x_permissions=None,
+                tenant_id=tenant_id,
+                actor_user_id=user.id,
+                session=FakeAuthSession(user, None),
+            )
+        )
+
+    assert exc.value.status_code == 403
+
+
+def test_platform_admin_dep_requires_configured_token_even_in_dev(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")
+    monkeypatch.delenv("PLATFORM_ADMIN_TOKEN", raising=False)
+    get_settings.cache_clear()
+
+    with pytest.raises(HTTPException) as exc:
+        platform_admin_dep(x_platform_admin_token=None)
+
+    assert exc.value.status_code == 503
 
 
 def test_permission_dependency_rejects_missing_membership_permission() -> None:

@@ -10,9 +10,12 @@ from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import actor_user_id_dep, require_permission, session_dep, tenant_id_dep
+from app.core.config import get_settings
 from app.core.crypto import encrypt_secret
 from app.models import Credential, Endpoint, EndpointGroup, EndpointGroupMembership
 from app.models.domain import EndpointStatus
+from app.redfish.explorer import ExploredResource, ExplorationResult
+from app.redfish.graph import Link, stable_hash
 from app.schemas.endpoints import (
     CredentialCreate,
     CredentialPreviewRead,
@@ -27,6 +30,7 @@ from app.schemas.endpoints import (
 from app.schemas.jobs import CsvImportPreview, CsvImportResult
 from app.services.audit import record_audit
 from app.services.credentials import preview_credential_for_endpoint
+from app.services.inventory_persistence import persist_exploration_result
 
 router = APIRouter()
 
@@ -247,6 +251,43 @@ async def create_credential(
     await session.commit()
     await session.refresh(credential)
     return credential
+
+
+@router.post("/endpoints/{endpoint_id}/test-fixtures/reset-capability")
+async def seed_endpoint_reset_fixture(
+    endpoint_id: uuid.UUID,
+    _permission: None = Depends(require_permission("endpoint:write")),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    session: AsyncSession = Depends(session_dep),
+) -> dict[str, str]:
+    settings = get_settings()
+    if settings.environment == "production" or not settings.test_fixtures_enabled:
+        raise HTTPException(status_code=403, detail="test fixtures are disabled")
+    endpoint = await _get_endpoint(session, tenant_id, endpoint_id)
+    result = _reset_operation_fixture(endpoint)
+    endpoint.status = EndpointStatus.reachable
+    endpoint.capabilities = {
+        **(endpoint.capabilities or {}),
+        "systems": True,
+        "resource_graph": True,
+    }
+    endpoint.inventory = {
+        **(endpoint.inventory or {}),
+        "test_fixture": "reset-capability",
+    }
+    await persist_exploration_result(session, tenant_id=tenant_id, endpoint=endpoint, result=result)
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="endpoint.test_fixture.seed",
+        resource_type="endpoint",
+        resource_id=str(endpoint.id),
+        after={"fixture": "reset-capability"},
+    )
+    await session.commit()
+    return {"status": "seeded", "fixture": "reset-capability"}
 
 
 @router.get("/credentials", response_model=list[CredentialRead])
@@ -475,6 +516,72 @@ def _endpoint_snapshot(endpoint: Endpoint) -> dict:
         "verify_tls": endpoint.verify_tls,
         "labels": endpoint.labels,
     }
+
+
+def _reset_operation_fixture(endpoint: Endpoint) -> ExplorationResult:
+    service_root = {
+        "@odata.id": "/redfish/v1/",
+        "@odata.type": "#ServiceRoot.v1_16_0.ServiceRoot",
+        "Id": "RootService",
+        "Name": "Local Test Redfish Service",
+        "RedfishVersion": "1.16.0",
+        "UUID": endpoint.redfish_uuid or f"test-{endpoint.id}",
+        "Vendor": endpoint.vendor or "LocalTest",
+        "Product": endpoint.model or "Fixture System",
+        "Systems": {"@odata.id": "/redfish/v1/Systems"},
+    }
+    systems = {
+        "@odata.id": "/redfish/v1/Systems",
+        "@odata.type": "#ComputerSystemCollection.ComputerSystemCollection",
+        "Name": "Computer System Collection",
+        "Members@odata.count": 1,
+        "Members": [{"@odata.id": "/redfish/v1/Systems/1"}],
+    }
+    system = {
+        "@odata.id": "/redfish/v1/Systems/1",
+        "@odata.type": "#ComputerSystem.v1_20_0.ComputerSystem",
+        "Id": "1",
+        "Name": endpoint.hostname,
+        "PowerState": "On",
+        "Status": {"State": "Enabled", "Health": "OK"},
+        "Actions": {
+            "#ComputerSystem.Reset": {
+                "target": "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset",
+                "ResetType@Redfish.AllowableValues": [
+                    "On",
+                    "GracefulShutdown",
+                    "ForceOff",
+                    "PowerCycle",
+                    "ForceRestart",
+                    "GracefulRestart",
+                ],
+            }
+        },
+    }
+    resources = {
+        "/redfish/v1/": service_root,
+        "/redfish/v1/Systems": systems,
+        "/redfish/v1/Systems/1": system,
+    }
+    explored = {
+        uri: ExploredResource(uri=uri, payload=payload, etag=None, payload_hash=stable_hash(payload))
+        for uri, payload in resources.items()
+    }
+    edges = [
+        ("/redfish/v1/", Link("Systems", "/redfish/v1/Systems")),
+        ("/redfish/v1/Systems", Link("Members[0]", "/redfish/v1/Systems/1")),
+    ]
+    return ExplorationResult(
+        resources=explored,
+        edges=edges,
+        action_names=["/redfish/v1/Systems/1##ComputerSystem.Reset"],
+        schema_type_summary={
+            "ServiceRoot": 1,
+            "ComputerSystemCollection": 1,
+            "ComputerSystem": 1,
+        },
+        fingerprint=stable_hash(resources),
+    )
 
 
 async def _read_endpoint_csv(file: UploadFile) -> tuple[list[dict[str, str]], list[str]]:
