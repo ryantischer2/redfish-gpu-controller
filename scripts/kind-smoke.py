@@ -252,6 +252,28 @@ def ensure_viewer_membership(admin: ApiClient, tenant_id: str, password: str) ->
     return membership
 
 
+def ensure_scoped_operator_membership(
+    admin: ApiClient,
+    tenant_id: str,
+    password: str,
+    *,
+    endpoint_group_ids: list[str],
+) -> dict[str, Any]:
+    membership = admin.post(
+        f"/api/v1/tenants/{tenant_id}/memberships",
+        {
+            "email": f"smoke-scoped-operator-{RUN_ID}@example.com",
+            "display_name": "Smoke Scoped Operator",
+            "roles": ["operator"],
+            "permissions": [],
+            "endpoint_group_ids": endpoint_group_ids,
+            "is_active": True,
+        },
+    )
+    admin.post(f"/api/v1/users/{membership['user_id']}/password", {"password": password})
+    return membership
+
+
 def login() -> dict[str, Any]:
     return ApiClient(API_BASE).post(
         "/api/v1/auth/login",
@@ -464,7 +486,7 @@ def main() -> int:
             f"CSV import did not touch one endpoint: {csv_import}",
         )
         assert_true(not csv_import.get("errors"), f"CSV import returned errors: {csv_import}")
-        wait_for_discovered_endpoint(app, hostname=csv_hostname, address="10.255.0.50")
+        csv_endpoint = wait_for_discovered_endpoint(app, hostname=csv_hostname, address="10.255.0.50")
 
         step("Creating protected agent plan and dashboard draft")
         agent_plan = app.post("/api/v1/agent/plan", {"message": "Find smoke test NVIDIA GPU systems"})
@@ -552,6 +574,61 @@ def main() -> int:
             any(event.get("message") == f"Smoke Redfish event {RUN_ID}" for event in redfish_events),
             f"Redfish event missing from list: {redfish_events}",
         )
+
+        step("Verifying endpoint group-scoped operator isolation")
+        scoped_password = f"scoped-{secrets.token_urlsafe(18)}"
+        scoped_membership = ensure_scoped_operator_membership(
+            admin,
+            tenant["id"],
+            scoped_password,
+            endpoint_group_ids=[group["id"]],
+        )
+        scoped_token = login_user(scoped_membership["email"], scoped_password)
+        scoped = ApiClient(API_BASE, bearer_token=scoped_token["access_token"])
+        scoped_endpoint_payload = scoped.get("/api/v1/endpoints", params={"q": SIMULATOR_HOSTNAME, "limit": 20})
+        scoped_endpoints = endpoint_items(scoped_endpoint_payload)
+        assert_true(
+            any(item["id"] == endpoint["id"] for item in scoped_endpoints),
+            f"scoped operator could not see in-scope endpoint: {scoped_endpoints}",
+        )
+        scoped_csv_payload = scoped.get("/api/v1/endpoints", params={"q": csv_hostname, "limit": 20})
+        assert_true(
+            not any(item["id"] == csv_endpoint["id"] for item in endpoint_items(scoped_csv_payload)),
+            f"scoped operator saw out-of-scope CSV endpoint: {scoped_csv_payload}",
+        )
+        scoped_reset_preview = scoped.post(
+            "/api/v1/jobs/operations/preview",
+            {"operation": "reset", "endpoint_ids": [endpoint["id"]], "parameters": {}},
+        )
+        assert_true(
+            scoped_reset_preview.get("confirmation_token"),
+            f"scoped operator could not preview in-scope operation: {scoped_reset_preview}",
+        )
+        try:
+            scoped.post(
+                "/api/v1/jobs/operations/preview",
+                {"operation": "reset", "endpoint_ids": [csv_endpoint["id"]], "parameters": {}},
+            )
+        except HttpSmokeError as exc:
+            assert_true(exc.status_code == 404, f"out-of-scope operation preview returned HTTP {exc.status_code}")
+        else:
+            raise SmokeError("scoped operator unexpectedly previewed an out-of-scope operation")
+        scoped_events = scoped.get("/api/v1/events", params={"limit": 25})
+        assert_true(
+            any(event.get("message") == f"Smoke Redfish event {RUN_ID}" for event in scoped_events),
+            f"scoped operator could not see in-scope event: {scoped_events}",
+        )
+        scoped_firmware_plans = scoped.get("/api/v1/firmware/plans", params={"limit": 25})
+        assert_true(
+            any(plan["id"] == firmware_plan["id"] for plan in scoped_firmware_plans),
+            f"scoped operator could not see in-scope firmware plan: {scoped_firmware_plans}",
+        )
+        try:
+            scoped.get("/api/v1/firmware/artifacts", params={"limit": 10})
+        except HttpSmokeError as exc:
+            assert_true(exc.status_code == 403, f"scoped firmware artifact list returned HTTP {exc.status_code}")
+        else:
+            raise SmokeError("scoped operator unexpectedly listed tenant-level firmware artifacts")
 
         step("Verifying audit trail")
         audit_logs = app.get("/api/v1/audit-logs", params={"limit": 200})
