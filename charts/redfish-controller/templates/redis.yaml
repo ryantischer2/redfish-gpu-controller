@@ -54,6 +54,8 @@ spec:
                 - /bin/sh
                 - -ec
                 - {{ ternary "redis-cli -a \"$REDIS_PASSWORD\" ping | grep PONG" "redis-cli ping | grep PONG" (not (empty .Values.secrets.redisPassword)) | quote }}
+          resources:
+            {{- toYaml .Values.redis.internal.resources | nindent 12 }}
 ---
 apiVersion: v1
 kind: Service

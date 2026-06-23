@@ -59,6 +59,8 @@ spec:
                 - /bin/sh
                 - -ec
                 - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+          resources:
+            {{- toYaml .Values.database.internal.resources | nindent 12 }}
   volumeClaimTemplates:
     - metadata:
         name: data

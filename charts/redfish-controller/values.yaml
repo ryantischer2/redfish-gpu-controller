@@ -26,12 +26,24 @@ security:
 api:
   image: redfish-controller-api:0.1.0
   replicas: 2
-  resources: {}
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
 
 frontend:
   image: redfish-controller-frontend:0.1.0
   replicas: 2
-  resources: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
   demoTenantId: ""
   localSetupEnabled: "false"
   testFixturesEnabled: "false"
@@ -39,18 +51,36 @@ frontend:
 worker:
   image: redfish-controller-api:0.1.0
   replicas: 2
-  resources: {}
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
 
 scheduler:
   image: redfish-controller-api:0.1.0
   replicas: 1
-  resources: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
 simulator:
   enabled: false
   image: redfish-controller-api:0.1.0
   replicas: 1
-  resources: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
 ingress:
   enabled: false
@@ -95,9 +125,16 @@ database:
     chunkIntervalDays: "1"
   internal:
     enabled: true
-    image: timescale/timescaledb:latest-pg16
+    image: timescale/timescaledb:2.17.2-pg16
     storageClassName: ""
     size: 50Gi
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 4Gi
   external:
     host: ""
     port: 5432
@@ -110,9 +147,25 @@ database:
 redis:
   internal:
     enabled: true
-    image: redis:7-alpine
+    image: redis:7.4.2-alpine
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
   external:
     url: ""
+
+migration:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
 persistence:
   firmware:

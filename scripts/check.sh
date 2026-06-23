@@ -44,6 +44,25 @@ if command -v helm >/dev/null 2>&1; then
   rg -n "path: /redfish/v1/" /tmp/redfish-controller-kind.yaml >/dev/null
   rg -n "TIMESCALE_METRIC_RETENTION_DAYS" /tmp/redfish-controller-kind.yaml >/dev/null
   rg -n "TIMESCALE_COMPRESS_AFTER_DAYS" /tmp/redfish-controller-kind.yaml >/dev/null
+  rg -n "resources:" /tmp/redfish-controller-kind.yaml >/dev/null
+  if rg -n "resources: \\{\\}" /tmp/redfish-controller-kind.yaml >/dev/null; then
+    echo "rendered chart must not contain empty resources blocks" >&2
+    exit 1
+  fi
+  if helm template redfish charts/redfish-controller \
+    --set config.environment=production \
+    --set secrets.jwtSecret=strong-jwt-secret \
+    --set secrets.credentialMasterKey=strong-credential-master-key \
+    --set secrets.platformAdminToken=strong-platform-admin-token \
+    --set secrets.databasePassword=strong-db-password \
+    --set secrets.redisPassword=strong-redis-password \
+    --set database.internal.enabled=false \
+    --set database.external.timescaleEnabled=true \
+    >/tmp/redfish-controller-bad-external.yaml 2>/tmp/redfish-controller-bad-external.err; then
+    echo "production external database render unexpectedly accepted an empty host" >&2
+    exit 1
+  fi
+  rg -n "production external database requires database.external.host" /tmp/redfish-controller-bad-external.err >/dev/null
   rg -n "kind: NetworkPolicy" /tmp/redfish-controller-netpol.yaml >/dev/null
   rg -n "name: .*redfish-controller-api" /tmp/redfish-controller-netpol.yaml >/dev/null
   rg -n "component: migration" /tmp/redfish-controller-netpol.yaml >/dev/null

@@ -167,8 +167,20 @@ redis://{{ include "redfish-controller.fullname" . }}-redis:6379/0
 {{- if and (not .Values.database.internal.enabled) (not .Values.database.external.timescaleEnabled) -}}
 {{- fail "external production database requires database.external.timescaleEnabled=true because migrations use TimescaleDB hypertables" -}}
 {{- end -}}
+{{- if and (not .Values.database.internal.enabled) (not .Values.database.external.host) -}}
+{{- fail "production external database requires database.external.host" -}}
+{{- end -}}
+{{- if and (not .Values.database.internal.enabled) (not .Values.database.external.database) -}}
+{{- fail "production external database requires database.external.database" -}}
+{{- end -}}
+{{- if and (not .Values.database.internal.enabled) (not .Values.database.external.username) -}}
+{{- fail "production external database requires database.external.username" -}}
+{{- end -}}
 {{- if and (not .Values.database.internal.enabled) (not .Values.database.external.passwordSecretName) (eq .Values.secrets.databasePassword "redfish") -}}
 {{- fail "production external database requires database.external.passwordSecretName or a non-placeholder secrets.databasePassword" -}}
+{{- end -}}
+{{- if and (not .Values.redis.internal.enabled) (not .Values.redis.external.url) -}}
+{{- fail "production external Redis requires redis.external.url" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
