@@ -1,7 +1,9 @@
 import asyncio
 from types import SimpleNamespace
 
-from app.main import check_broker_ready
+import pytest
+
+from app.main import DatabaseSchemaNotReady, check_broker_ready, expected_alembic_heads, validate_alembic_heads
 
 
 class FakeRedisClient:
@@ -58,3 +60,14 @@ def test_broker_readiness_closes_client_on_failure(monkeypatch) -> None:
         pass
 
     assert client.closed is True
+
+
+def test_expected_alembic_heads_uses_packaged_migrations() -> None:
+    assert expected_alembic_heads() == frozenset({"0006_agent_plans"})
+
+
+def test_schema_readiness_requires_database_at_code_head() -> None:
+    validate_alembic_heads({"0006_agent_plans"}, frozenset({"0006_agent_plans"}))
+
+    with pytest.raises(DatabaseSchemaNotReady):
+        validate_alembic_heads({"0005_op_targets"}, frozenset({"0006_agent_plans"}))

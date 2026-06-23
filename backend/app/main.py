@@ -1,3 +1,8 @@
+from functools import lru_cache
+from pathlib import Path
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI
 from fastapi import HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +15,10 @@ from app.core.config import get_settings
 from app.db.session import engine
 
 
+class DatabaseSchemaNotReady(RuntimeError):
+    pass
+
+
 async def check_broker_ready(settings: Settings) -> None:
     client = Redis.from_url(
         settings.redis_url,
@@ -20,6 +29,22 @@ async def check_broker_ready(settings: Settings) -> None:
         await client.ping()
     finally:
         await client.aclose()
+
+
+@lru_cache(maxsize=1)
+def expected_alembic_heads() -> frozenset[str]:
+    backend_dir = Path(__file__).resolve().parents[1]
+    config = Config(str(backend_dir / "alembic.ini"))
+    config.set_main_option("script_location", str(backend_dir / "alembic"))
+    return frozenset(ScriptDirectory.from_config(config).get_heads())
+
+
+def validate_alembic_heads(current_heads: set[str], expected_heads: frozenset[str] | None = None) -> None:
+    expected = expected_heads or expected_alembic_heads()
+    if current_heads != set(expected):
+        raise DatabaseSchemaNotReady(
+            f"database schema revision {sorted(current_heads)} does not match expected {sorted(expected)}"
+        )
 
 
 def create_app() -> FastAPI:
@@ -57,7 +82,8 @@ def create_app() -> FastAPI:
         try:
             async with engine.connect() as connection:
                 await connection.execute(text("SELECT 1"))
-                await connection.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))
+                result = await connection.execute(text("SELECT version_num FROM alembic_version"))
+                validate_alembic_heads(set(result.scalars().all()))
         except Exception as exc:
             raise HTTPException(status_code=503, detail="database is not ready") from exc
         if settings.job_dispatch_enabled:
