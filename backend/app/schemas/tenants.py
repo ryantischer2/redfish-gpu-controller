@@ -27,6 +27,7 @@ class TenantMembershipCreate(BaseModel):
     display_name: str = Field(min_length=1, max_length=255)
     roles: list[str] = Field(default_factory=lambda: ["viewer"])
     permissions: list[str] = Field(default_factory=list)
+    endpoint_group_ids: list[uuid.UUID] | None = None
     is_active: bool = True
 
 
@@ -38,6 +39,7 @@ class TenantMembershipRead(OrmModel):
     display_name: str
     roles: list[str]
     permissions: list[str]
+    endpoint_group_ids: list[uuid.UUID]
     created_at: datetime
     updated_at: datetime
 

@@ -2,12 +2,13 @@ import asyncio
 import uuid
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy.dialects import postgresql
 
-from app.api.deps import session_dep
-from app.api.routes.jobs import router as jobs_router
+from app.api.deps import AuthContext, session_dep
+from app.api.routes.jobs import _operation_endpoint_query, _require_groups_in_scope, router as jobs_router
 from app.core.config import get_settings
 from app.main import create_app
 from app.models import Job
@@ -93,6 +94,45 @@ def test_worker_rejects_persisted_operation_job_over_endpoint_cap() -> None:
                 },
             )
         )
+
+
+def test_operation_endpoint_query_applies_group_scope() -> None:
+    tenant_id = uuid.uuid4()
+    group_id = uuid.uuid4()
+    payload = OperationJobCreate(operation="reset", endpoint_ids=[uuid.uuid4()])
+    auth_context = AuthContext(
+        tenant_id=tenant_id,
+        actor_user_id=uuid.uuid4(),
+        permissions=frozenset({"redfish:write", "redfish:operation:reset"}),
+        endpoint_group_ids=frozenset({group_id}),
+    )
+
+    statement = _operation_endpoint_query(tenant_id, payload, auth_context)
+    rendered = str(
+        statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "EXISTS" in rendered
+    assert "endpoint_group_memberships" in rendered
+    assert str(group_id) in rendered
+
+
+def test_discovery_group_assignment_rejects_groups_outside_scope() -> None:
+    with pytest.raises(HTTPException) as exc:
+        _require_groups_in_scope(
+            AuthContext(
+                tenant_id=uuid.uuid4(),
+                actor_user_id=uuid.uuid4(),
+                permissions=frozenset({"discovery:write"}),
+                endpoint_group_ids=frozenset({uuid.uuid4()}),
+            ),
+            [uuid.uuid4()],
+        )
+
+    assert exc.value.status_code == 403
 
 
 def test_discovery_insecure_tls_requires_trust_insecure_permission(monkeypatch: pytest.MonkeyPatch) -> None:

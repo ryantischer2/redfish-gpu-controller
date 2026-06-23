@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import optional_actor_user_id_dep, platform_admin_dep, require_permission, session_dep, tenant_id_dep
 from app.core.passwords import hash_password
-from app.models import AuditLog, Tenant, TenantMembership, User
+from app.models import AuditLog, EndpointGroup, Tenant, TenantMembership, User
 from app.schemas.auth import UserPasswordSet
 from app.schemas.tenants import AuditLogRead, TenantCreate, TenantMembershipCreate, TenantMembershipRead, TenantRead
 from app.services.audit import record_audit
@@ -101,8 +101,20 @@ async def upsert_tenant_membership(
             user_id=user.id,
         )
         session.add(membership)
+    group_permissions: dict[str, object] = {"permissions": payload.permissions}
+    if payload.endpoint_group_ids is not None:
+        groups = await session.scalars(
+            select(EndpointGroup).where(
+                EndpointGroup.tenant_id == tenant_id,
+                EndpointGroup.id.in_(payload.endpoint_group_ids),
+            )
+        )
+        if {group.id for group in groups} != set(payload.endpoint_group_ids):
+            raise HTTPException(status_code=404, detail="one or more endpoint groups were not found in tenant")
+        group_permissions["endpoint_group_ids"] = [str(group_id) for group_id in payload.endpoint_group_ids]
+
     membership.roles = payload.roles
-    membership.group_permissions = {"permissions": payload.permissions}
+    membership.group_permissions = group_permissions
     await session.flush()
     await record_audit(
         session,
@@ -116,6 +128,7 @@ async def upsert_tenant_membership(
             "email": user.email,
             "roles": membership.roles,
             "permissions": payload.permissions,
+            "endpoint_group_ids": [str(group_id) for group_id in payload.endpoint_group_ids or []],
         },
     )
     await session.commit()
@@ -186,6 +199,7 @@ async def list_audit_logs(
 
 def _membership_read(membership: TenantMembership, user: User) -> TenantMembershipRead:
     permissions = membership.group_permissions.get("permissions", [])
+    endpoint_group_ids = membership.group_permissions.get("endpoint_group_ids", [])
     return TenantMembershipRead(
         id=membership.id,
         tenant_id=membership.tenant_id,
@@ -194,6 +208,19 @@ def _membership_read(membership: TenantMembership, user: User) -> TenantMembersh
         display_name=user.display_name,
         roles=membership.roles,
         permissions=permissions if isinstance(permissions, list) else [],
+        endpoint_group_ids=_parse_endpoint_group_ids(endpoint_group_ids),
         created_at=membership.created_at,
         updated_at=membership.updated_at,
     )
+
+
+def _parse_endpoint_group_ids(value: object) -> list[uuid.UUID]:
+    if not isinstance(value, list):
+        return []
+    group_ids: list[uuid.UUID] = []
+    for item in value:
+        try:
+            group_ids.append(uuid.UUID(str(item)))
+        except ValueError:
+            continue
+    return group_ids

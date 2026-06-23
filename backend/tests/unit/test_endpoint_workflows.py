@@ -7,18 +7,25 @@ import pytest
 from fastapi import FastAPI
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy.dialects import postgresql
 
+from app.api.deps import AuthContext
 from app.api.deps import session_dep
 from app.api.routes.endpoints import (
     EndpointCsvUpload,
+    _credential_list_query,
     _create_csv_preview_token,
     _decode_endpoint_cursor,
     _encode_endpoint_cursor,
+    _endpoint_in_group_scope,
+    _endpoint_list_query,
     _plan_endpoint_csv_import,
     _parse_bool,
     _parse_labels,
     _parse_port,
     _parse_uuid_list,
+    _require_unscoped_endpoint_write,
+    _trust_bundle_list_query,
     _verify_csv_preview_token,
     router as endpoints_router,
 )
@@ -100,6 +107,14 @@ class FakeCsvSession:
         return result
 
 
+class FakeEndpointScopeSession:
+    def __init__(self, endpoint_id: uuid.UUID | None) -> None:
+        self.endpoint_id = endpoint_id
+
+    async def scalar(self, _statement):
+        return self.endpoint_id
+
+
 def test_endpoint_cursor_round_trips() -> None:
     endpoint = Endpoint(id=uuid.uuid4(), hostname="bmc-01")
 
@@ -107,6 +122,132 @@ def test_endpoint_cursor_round_trips() -> None:
 
     assert hostname == endpoint.hostname
     assert endpoint_id == endpoint.id
+
+
+def test_endpoint_list_query_applies_group_scope_without_duplicates() -> None:
+    tenant_id = uuid.uuid4()
+    group_id = uuid.uuid4()
+
+    statement = _endpoint_list_query(
+        tenant_id=tenant_id,
+        q=None,
+        status=None,
+        group_id=None,
+        cursor=None,
+        endpoint_group_ids=frozenset({group_id}),
+    )
+    rendered = str(
+        statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "EXISTS" in rendered
+    assert "endpoint_group_memberships" in rendered
+    assert str(group_id) in rendered
+
+
+def test_endpoint_list_query_denies_group_filter_outside_scope() -> None:
+    tenant_id = uuid.uuid4()
+
+    statement = _endpoint_list_query(
+        tenant_id=tenant_id,
+        q=None,
+        status=None,
+        group_id=uuid.uuid4(),
+        cursor=None,
+        endpoint_group_ids=frozenset({uuid.uuid4()}),
+    )
+    rendered = str(
+        statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "false" in rendered.lower()
+
+
+def test_endpoint_scope_helper_fails_closed_for_empty_scope() -> None:
+    visible = asyncio.run(
+        _endpoint_in_group_scope(
+            FakeEndpointScopeSession(endpoint_id=uuid.uuid4()),
+            uuid.uuid4(),
+            uuid.uuid4(),
+            frozenset(),
+        )
+    )
+
+    assert visible is False
+
+
+def test_endpoint_scope_helper_allows_matching_membership() -> None:
+    endpoint_id = uuid.uuid4()
+    visible = asyncio.run(
+        _endpoint_in_group_scope(
+            FakeEndpointScopeSession(endpoint_id=endpoint_id),
+            uuid.uuid4(),
+            endpoint_id,
+            frozenset({uuid.uuid4()}),
+        )
+    )
+
+    assert visible is True
+
+
+def test_group_scoped_membership_cannot_perform_tenant_endpoint_writes() -> None:
+    with pytest.raises(HTTPException) as exc:
+        _require_unscoped_endpoint_write(
+            AuthContext(
+                tenant_id=uuid.uuid4(),
+                actor_user_id=uuid.uuid4(),
+                permissions=frozenset({"endpoint:write"}),
+                endpoint_group_ids=frozenset({uuid.uuid4()}),
+            )
+        )
+
+    assert exc.value.status_code == 403
+
+
+def test_credential_list_query_scopes_group_and_endpoint_credentials() -> None:
+    tenant_id = uuid.uuid4()
+    group_id = uuid.uuid4()
+
+    statement = _credential_list_query(
+        tenant_id=tenant_id,
+        endpoint_group_ids=frozenset({group_id}),
+    )
+    rendered = str(
+        statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "credentials.group_id IN" in rendered
+    assert "credentials.endpoint_id IN" in rendered
+    assert "endpoint_group_memberships" in rendered
+    assert str(group_id) in rendered
+
+
+def test_trust_bundle_list_query_scopes_to_allowed_groups() -> None:
+    tenant_id = uuid.uuid4()
+    group_id = uuid.uuid4()
+
+    statement = _trust_bundle_list_query(
+        tenant_id=tenant_id,
+        endpoint_group_ids=frozenset({group_id}),
+    )
+    rendered = str(
+        statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "trust_bundles.group_id IN" in rendered
+    assert str(group_id) in rendered
 
 
 def test_invalid_endpoint_cursor_returns_400() -> None:

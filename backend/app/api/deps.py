@@ -66,6 +66,7 @@ class AuthContext:
     actor_user_id: uuid.UUID | None
     roles: tuple[str, ...] = ()
     permissions: frozenset[str] = frozenset()
+    endpoint_group_ids: frozenset[uuid.UUID] | None = None
     is_platform_admin: bool = False
 
 
@@ -204,11 +205,13 @@ async def auth_context_dep(
     explicit_permissions = membership.group_permissions.get("permissions", [])
     if isinstance(explicit_permissions, list):
         permissions.update(str(item) for item in explicit_permissions)
+    endpoint_group_ids = _endpoint_group_scope(membership, permissions)
     return AuthContext(
         tenant_id=tenant_id,
         actor_user_id=actor_user_id,
         roles=tuple(membership.roles),
         permissions=frozenset(permissions),
+        endpoint_group_ids=endpoint_group_ids,
         is_platform_admin=user.is_platform_admin,
     )
 
@@ -242,6 +245,27 @@ def _permissions_for_roles(roles: list[str]) -> set[str]:
     for role in roles:
         permissions.update(ROLE_PERMISSIONS.get(role, set()))
     return permissions
+
+
+def _endpoint_group_scope(
+    membership: TenantMembership,
+    permissions: set[str],
+) -> frozenset[uuid.UUID] | None:
+    if "*" in permissions:
+        return None
+    raw_group_ids = membership.group_permissions.get("endpoint_group_ids")
+    if raw_group_ids is None:
+        return None
+    if not isinstance(raw_group_ids, list):
+        return frozenset()
+
+    group_ids: set[uuid.UUID] = set()
+    for raw_group_id in raw_group_ids:
+        try:
+            group_ids.add(uuid.UUID(str(raw_group_id)))
+        except ValueError:
+            continue
+    return frozenset(group_ids)
 
 
 def has_permission(permissions: frozenset[str], permission: str) -> bool:

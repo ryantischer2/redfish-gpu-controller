@@ -217,6 +217,63 @@ def test_auth_context_derives_permissions_from_membership_roles() -> None:
 
     assert "redfish:write" in context.permissions
     assert "redfish:operation:reset" in context.permissions
+    assert context.endpoint_group_ids is None
+
+
+def test_auth_context_parses_endpoint_group_scope() -> None:
+    tenant_id = uuid.uuid4()
+    group_id = uuid.uuid4()
+    user = User(
+        id=uuid.uuid4(),
+        email="viewer@example.com",
+        display_name="Viewer",
+        is_active=True,
+        is_platform_admin=False,
+    )
+    membership = TenantMembership(
+        tenant_id=tenant_id,
+        user_id=user.id,
+        roles=["viewer"],
+        group_permissions={"endpoint_group_ids": [str(group_id), "not-a-uuid"]},
+    )
+
+    context = asyncio.run(
+        auth_context_dep(
+            tenant_id=tenant_id,
+            actor_user_id=user.id,
+            session=FakeAuthSession(user, membership),
+        )
+    )
+
+    assert context.endpoint_group_ids == frozenset({group_id})
+
+
+def test_tenant_admin_membership_ignores_endpoint_group_scope() -> None:
+    tenant_id = uuid.uuid4()
+    user = User(
+        id=uuid.uuid4(),
+        email="admin@example.com",
+        display_name="Admin",
+        is_active=True,
+        is_platform_admin=False,
+    )
+    membership = TenantMembership(
+        tenant_id=tenant_id,
+        user_id=user.id,
+        roles=["tenant_admin"],
+        group_permissions={"endpoint_group_ids": [str(uuid.uuid4())]},
+    )
+
+    context = asyncio.run(
+        auth_context_dep(
+            tenant_id=tenant_id,
+            actor_user_id=user.id,
+            session=FakeAuthSession(user, membership),
+        )
+    )
+
+    assert "*" in context.permissions
+    assert context.endpoint_group_ids is None
 
 
 def test_firmware_plan_read_permission_does_not_grant_create() -> None:

@@ -318,6 +318,7 @@ export type TenantMembership = {
   display_name: string;
   roles: string[];
   permissions: string[];
+  endpoint_group_ids: string[];
   created_at: string;
   updated_at: string;
 };

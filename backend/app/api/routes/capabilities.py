@@ -3,11 +3,19 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import exists, false, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_permission, session_dep, tenant_id_dep
-from app.models import CapabilityDiff, CapabilitySnapshot, FirmwareInventoryRecord, NormalizedGpu, ResourceNode
+from app.api.deps import AuthContext, auth_context_dep, require_permission, session_dep, tenant_id_dep
+from app.models import (
+    CapabilityDiff,
+    CapabilitySnapshot,
+    Endpoint,
+    EndpointGroupMembership,
+    FirmwareInventoryRecord,
+    NormalizedGpu,
+    ResourceNode,
+)
 
 router = APIRouter()
 
@@ -74,10 +82,12 @@ class CapabilityDiffRead(BaseModel):
 async def list_capability_snapshots(
     endpoint_id: uuid.UUID,
     _permission: None = Depends(require_permission("capability:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> list[CapabilitySnapshotRead]:
+    await _require_endpoint_in_scope(session, tenant_id, endpoint_id, auth_context)
     result = await session.scalars(
         select(CapabilitySnapshot)
         .where(CapabilitySnapshot.tenant_id == tenant_id, CapabilitySnapshot.endpoint_id == endpoint_id)
@@ -107,10 +117,12 @@ async def list_capability_snapshots(
 async def list_resource_nodes(
     endpoint_id: uuid.UUID,
     _permission: None = Depends(require_permission("capability:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=200, ge=1, le=1000),
 ) -> list[ResourceNodeRead]:
+    await _require_endpoint_in_scope(session, tenant_id, endpoint_id, auth_context)
     result = await session.scalars(
         select(ResourceNode)
         .where(ResourceNode.tenant_id == tenant_id, ResourceNode.endpoint_id == endpoint_id)
@@ -133,15 +145,27 @@ async def list_resource_nodes(
 @router.get("/gpu-inventory", response_model=list[GpuInventoryRead])
 async def list_gpu_inventory(
     _permission: None = Depends(require_permission("capability:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=500, ge=1, le=5000),
 ) -> list[GpuInventoryRead]:
+    statement = select(NormalizedGpu).where(NormalizedGpu.tenant_id == tenant_id)
+    if auth_context.endpoint_group_ids is not None:
+        if not auth_context.endpoint_group_ids:
+            statement = statement.where(false())
+        else:
+            statement = statement.where(
+                exists(
+                    select(EndpointGroupMembership.endpoint_id).where(
+                        EndpointGroupMembership.tenant_id == tenant_id,
+                        EndpointGroupMembership.endpoint_id == NormalizedGpu.endpoint_id,
+                        EndpointGroupMembership.group_id.in_(auth_context.endpoint_group_ids),
+                    )
+                )
+            )
     result = await session.scalars(
-        select(NormalizedGpu)
-        .where(NormalizedGpu.tenant_id == tenant_id)
-        .order_by(NormalizedGpu.endpoint_id, NormalizedGpu.gpu_id)
-        .limit(limit)
+        statement.order_by(NormalizedGpu.endpoint_id, NormalizedGpu.gpu_id).limit(limit)
     )
     gpus = list(result)
     if not gpus:
@@ -188,12 +212,14 @@ async def list_gpu_inventory(
 async def get_capability_diff(
     diff_id: uuid.UUID,
     _permission: None = Depends(require_permission("capability:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> CapabilityDiffRead:
     diff = await session.get(CapabilityDiff, diff_id)
     if not diff or diff.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="capability diff not found")
+    await _require_endpoint_in_scope(session, tenant_id, diff.endpoint_id, auth_context)
     return CapabilityDiffRead(
         id=diff.id,
         endpoint_id=diff.endpoint_id,
@@ -209,3 +235,32 @@ async def get_capability_diff(
         added_oem_fields=diff.added_oem_fields,
         removed_oem_fields=diff.removed_oem_fields,
     )
+
+
+async def _require_endpoint_in_scope(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    endpoint_id: uuid.UUID,
+    auth_context: AuthContext,
+) -> None:
+    if auth_context.endpoint_group_ids is None:
+        return
+    if not auth_context.endpoint_group_ids:
+        raise HTTPException(status_code=404, detail="endpoint not found")
+    endpoint_exists = await session.scalar(
+        select(Endpoint.id)
+        .where(
+            Endpoint.tenant_id == tenant_id,
+            Endpoint.id == endpoint_id,
+            exists(
+                select(EndpointGroupMembership.endpoint_id).where(
+                    EndpointGroupMembership.tenant_id == tenant_id,
+                    EndpointGroupMembership.endpoint_id == Endpoint.id,
+                    EndpointGroupMembership.group_id.in_(auth_context.endpoint_group_ids),
+                )
+            ),
+        )
+        .limit(1)
+    )
+    if endpoint_exists is None:
+        raise HTTPException(status_code=404, detail="endpoint not found")

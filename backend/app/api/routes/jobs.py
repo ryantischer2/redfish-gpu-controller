@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import exists, false, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -14,7 +14,7 @@ from app.api.deps import (
     tenant_id_dep,
 )
 from app.core.config import get_settings
-from app.models import Endpoint, EndpointGroup, Job
+from app.models import Endpoint, EndpointGroup, EndpointGroupMembership, Job
 from app.schemas.jobs import DiscoveryJobCreate, JobRead, OperationJobCreate, OperationJobPreview
 from app.services.audit import record_audit
 from app.services.jobs import create_job
@@ -71,6 +71,7 @@ async def create_discovery_job(
     ):
         raise HTTPException(status_code=403, detail="missing permission: trust:insecure")
     if payload.assign_group_ids:
+        _require_groups_in_scope(auth_context, payload.assign_group_ids)
         groups = await session.scalars(
             select(EndpointGroup).where(
                 EndpointGroup.tenant_id == tenant_id,
@@ -79,6 +80,8 @@ async def create_discovery_job(
         )
         if {group.id for group in groups} != set(payload.assign_group_ids):
             raise HTTPException(status_code=404, detail="one or more groups were not found in tenant")
+    elif auth_context.endpoint_group_ids is not None:
+        raise HTTPException(status_code=403, detail="group-scoped discovery must assign only allowed groups")
 
     job = await create_job(
         session,
@@ -125,9 +128,7 @@ async def create_operation_job(
         auth_context=auth_context,
         payload=payload,
     )
-    endpoint_result = await session.scalars(
-        select(Endpoint).where(Endpoint.tenant_id == tenant_id, Endpoint.id.in_(payload.endpoint_ids))
-    )
+    endpoint_result = await session.scalars(_operation_endpoint_query(tenant_id, payload, auth_context))
     endpoints = list(endpoint_result)
     found_endpoint_ids = {endpoint.id for endpoint in endpoints}
     if found_endpoint_ids != set(payload.endpoint_ids):
@@ -269,9 +270,7 @@ async def preview_operation_job(
         auth_context=auth_context,
         payload=payload,
     )
-    endpoint_result = await session.scalars(
-        select(Endpoint).where(Endpoint.tenant_id == tenant_id, Endpoint.id.in_(payload.endpoint_ids))
-    )
+    endpoint_result = await session.scalars(_operation_endpoint_query(tenant_id, payload, auth_context))
     endpoints = list(endpoint_result)
     found_endpoint_ids = {endpoint.id for endpoint in endpoints}
     if found_endpoint_ids != set(payload.endpoint_ids):
@@ -431,6 +430,34 @@ async def _audit_and_require_operation_permission(
         )
         await session.commit()
         raise HTTPException(status_code=403, detail=f"missing permission: {permission}")
+
+
+def _operation_endpoint_query(
+    tenant_id: uuid.UUID,
+    payload: OperationJobCreate,
+    auth_context: AuthContext,
+):
+    statement = select(Endpoint).where(Endpoint.tenant_id == tenant_id, Endpoint.id.in_(payload.endpoint_ids))
+    if auth_context.endpoint_group_ids is None:
+        return statement
+    if not auth_context.endpoint_group_ids:
+        return statement.where(false())
+    return statement.where(
+        exists(
+            select(EndpointGroupMembership.endpoint_id).where(
+                EndpointGroupMembership.tenant_id == tenant_id,
+                EndpointGroupMembership.endpoint_id == Endpoint.id,
+                EndpointGroupMembership.group_id.in_(auth_context.endpoint_group_ids),
+            )
+        )
+    )
+
+
+def _require_groups_in_scope(auth_context: AuthContext, group_ids: list[uuid.UUID]) -> None:
+    if auth_context.endpoint_group_ids is None:
+        return
+    if not set(group_ids).issubset(auth_context.endpoint_group_ids):
+        raise HTTPException(status_code=403, detail="one or more groups are outside the membership scope")
 
 
 def _request_has_permission(

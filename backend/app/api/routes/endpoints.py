@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, exists, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, actor_user_id_dep, auth_context_dep, has_permission, require_permission, session_dep, tenant_id_dep
@@ -89,12 +89,16 @@ class EndpointCsvImportPlan:
 @router.get("/groups", response_model=list[GroupRead])
 async def list_groups(
     _permission: None = Depends(require_permission("endpoint:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> list[EndpointGroup]:
-    result = await session.scalars(
-        select(EndpointGroup).where(EndpointGroup.tenant_id == tenant_id).order_by(EndpointGroup.name)
-    )
+    statement = select(EndpointGroup).where(EndpointGroup.tenant_id == tenant_id)
+    if auth_context.endpoint_group_ids is not None:
+        if not auth_context.endpoint_group_ids:
+            return []
+        statement = statement.where(EndpointGroup.id.in_(auth_context.endpoint_group_ids))
+    result = await session.scalars(statement.order_by(EndpointGroup.name))
     return list(result)
 
 
@@ -102,10 +106,12 @@ async def list_groups(
 async def create_group(
     payload: GroupCreate,
     _permission: None = Depends(require_permission("endpoint:write")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> EndpointGroup:
+    _require_unscoped_endpoint_write(auth_context)
     group = EndpointGroup(tenant_id=tenant_id, **payload.model_dump())
     session.add(group)
     await session.flush()
@@ -126,6 +132,7 @@ async def create_group(
 @router.get("/endpoints", response_model=EndpointPage | list[EndpointRead])
 async def list_endpoints(
     _permission: None = Depends(require_permission("endpoint:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=200, ge=1, le=1000),
@@ -137,10 +144,14 @@ async def list_endpoints(
 ) -> EndpointPage | list[Endpoint]:
     if page_size is None and q is None and status is None and group_id is None and cursor is None:
         result = await session.scalars(
-            select(Endpoint)
-            .where(Endpoint.tenant_id == tenant_id)
-            .order_by(Endpoint.hostname)
-            .limit(limit)
+            _endpoint_list_query(
+                tenant_id=tenant_id,
+                q=None,
+                status=None,
+                group_id=None,
+                cursor=None,
+                endpoint_group_ids=auth_context.endpoint_group_ids,
+            ).limit(limit)
         )
         return list(result)
 
@@ -152,6 +163,7 @@ async def list_endpoints(
             status=status,
             group_id=group_id,
             cursor=cursor,
+            endpoint_group_ids=auth_context.endpoint_group_ids,
         ).limit(resolved_page_size + 1)
     )
     endpoints = list(result)
@@ -166,20 +178,23 @@ async def list_endpoints(
 async def get_endpoint(
     endpoint_id: uuid.UUID,
     _permission: None = Depends(require_permission("endpoint:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> Endpoint:
-    return await _get_endpoint(session, tenant_id, endpoint_id)
+    return await _get_endpoint(session, tenant_id, endpoint_id, auth_context.endpoint_group_ids)
 
 
 @router.post("/endpoints", response_model=EndpointRead)
 async def create_endpoint(
     payload: EndpointCreate,
     _permission: None = Depends(require_permission("endpoint:write")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> Endpoint:
+    _require_unscoped_endpoint_write(auth_context)
     data = payload.model_dump(exclude={"group_ids"})
     endpoint = Endpoint(tenant_id=tenant_id, **data)
     session.add(endpoint)
@@ -204,10 +219,12 @@ async def update_endpoint(
     endpoint_id: uuid.UUID,
     payload: EndpointUpdate,
     _permission: None = Depends(require_permission("endpoint:write")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> Endpoint:
+    _require_unscoped_endpoint_write(auth_context)
     endpoint = await _get_endpoint(session, tenant_id, endpoint_id)
     before = _endpoint_snapshot(endpoint)
     data = payload.model_dump(exclude_unset=True, exclude={"group_ids"})
@@ -234,11 +251,12 @@ async def update_endpoint(
 async def preview_endpoint_credential(
     endpoint_id: uuid.UUID,
     _permission: None = Depends(require_permission("credential:preview")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> CredentialPreviewRead:
-    await _get_endpoint(session, tenant_id, endpoint_id)
+    await _get_endpoint(session, tenant_id, endpoint_id, auth_context.endpoint_group_ids)
     preview = await preview_credential_for_endpoint(session, tenant_id, endpoint_id)
     await record_audit(
         session,
@@ -264,10 +282,12 @@ async def preview_endpoint_credential(
 async def create_credential(
     payload: CredentialCreate,
     _permission: None = Depends(require_permission("credential:write")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> Credential:
+    _require_unscoped_endpoint_write(auth_context)
     if payload.group_id:
         await _get_group(session, tenant_id, payload.group_id)
     if payload.endpoint_id:
@@ -308,10 +328,12 @@ async def create_credential(
 async def seed_endpoint_reset_fixture(
     endpoint_id: uuid.UUID,
     _permission: None = Depends(require_permission("endpoint:write")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> dict[str, str]:
+    _require_unscoped_endpoint_write(auth_context)
     settings = get_settings()
     if settings.environment == "production" or not settings.test_fixtures_enabled:
         raise HTTPException(status_code=403, detail="test fixtures are disabled")
@@ -344,13 +366,16 @@ async def seed_endpoint_reset_fixture(
 @router.get("/credentials", response_model=list[CredentialRead])
 async def list_credentials(
     _permission: None = Depends(require_permission("credential:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[Credential]:
     result = await session.scalars(
-        select(Credential)
-        .where(Credential.tenant_id == tenant_id)
+        _credential_list_query(
+            tenant_id=tenant_id,
+            endpoint_group_ids=auth_context.endpoint_group_ids,
+        )
         .order_by(Credential.priority, Credential.name)
         .limit(limit)
     )
@@ -360,13 +385,16 @@ async def list_credentials(
 @router.get("/trust-bundles", response_model=list[TrustBundleRead])
 async def list_trust_bundles(
     _permission: None = Depends(require_permission("trust:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[TrustBundleRead]:
     result = await session.scalars(
-        select(TrustBundle)
-        .where(TrustBundle.tenant_id == tenant_id)
+        _trust_bundle_list_query(
+            tenant_id=tenant_id,
+            endpoint_group_ids=auth_context.endpoint_group_ids,
+        )
         .order_by(TrustBundle.name)
         .limit(limit)
     )
@@ -384,6 +412,7 @@ async def create_trust_bundle(
     authorization: str | None = Header(default=None),
     x_permissions: str | None = Header(default=None),
 ) -> TrustBundleRead:
+    _require_unscoped_endpoint_write(auth_context)
     try:
         pem_bundle = validate_ca_pem_bundle(payload.pem_bundle)
     except ValueError as exc:
@@ -428,10 +457,12 @@ async def create_trust_bundle(
 async def preview_endpoint_csv(
     _permission: None = Depends(require_permission("endpoint:write")),
     file: UploadFile = File(...),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> CsvImportPreview:
+    _require_unscoped_endpoint_write(auth_context)
     upload = await _read_endpoint_csv(file)
     plan = await _plan_endpoint_csv_import(session, tenant_id, upload)
     token: str | None = None
@@ -472,10 +503,12 @@ async def import_endpoint_csv(
     file: UploadFile = File(...),
     preview_token: str = Form(...),
     _permission: None = Depends(require_permission("endpoint:write")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> CsvImportResult:
+    _require_unscoped_endpoint_write(auth_context)
     upload = await _read_endpoint_csv(file)
     try:
         _verify_csv_preview_token(
@@ -563,9 +596,16 @@ def _csv_preview_response(plan: EndpointCsvImportPlan, token: str | None, expire
     )
 
 
-async def _get_endpoint(session: AsyncSession, tenant_id: uuid.UUID, endpoint_id: uuid.UUID) -> Endpoint:
+async def _get_endpoint(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    endpoint_id: uuid.UUID,
+    endpoint_group_ids: frozenset[uuid.UUID] | None = None,
+) -> Endpoint:
     endpoint = await session.get(Endpoint, endpoint_id)
     if not endpoint or endpoint.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="endpoint not found")
+    if not await _endpoint_in_group_scope(session, tenant_id, endpoint_id, endpoint_group_ids):
         raise HTTPException(status_code=404, detail="endpoint not found")
     return endpoint
 
@@ -584,9 +624,17 @@ def _endpoint_list_query(
     status: EndpointStatus | None,
     group_id: uuid.UUID | None,
     cursor: str | None,
+    endpoint_group_ids: frozenset[uuid.UUID] | None,
 ):
     statement = select(Endpoint).where(Endpoint.tenant_id == tenant_id)
+    if endpoint_group_ids is not None:
+        if not endpoint_group_ids:
+            statement = statement.where(false())
+        else:
+            statement = statement.where(_endpoint_group_scope_exists(tenant_id, endpoint_group_ids))
     if group_id is not None:
+        if endpoint_group_ids is not None and group_id not in endpoint_group_ids:
+            statement = statement.where(false())
         statement = statement.join(
             EndpointGroupMembership,
             EndpointGroupMembership.endpoint_id == Endpoint.id,
@@ -616,6 +664,81 @@ def _endpoint_list_query(
             )
         )
     return statement.order_by(Endpoint.hostname, Endpoint.id)
+
+
+def _credential_list_query(
+    *,
+    tenant_id: uuid.UUID,
+    endpoint_group_ids: frozenset[uuid.UUID] | None,
+):
+    statement = select(Credential).where(Credential.tenant_id == tenant_id)
+    if endpoint_group_ids is None:
+        return statement
+    if not endpoint_group_ids:
+        return statement.where(false())
+    scoped_endpoint_ids = select(EndpointGroupMembership.endpoint_id).where(
+        EndpointGroupMembership.tenant_id == tenant_id,
+        EndpointGroupMembership.group_id.in_(endpoint_group_ids),
+    )
+    return statement.where(
+        or_(
+            Credential.group_id.in_(endpoint_group_ids),
+            Credential.endpoint_id.in_(scoped_endpoint_ids),
+        )
+    )
+
+
+def _trust_bundle_list_query(
+    *,
+    tenant_id: uuid.UUID,
+    endpoint_group_ids: frozenset[uuid.UUID] | None,
+):
+    statement = select(TrustBundle).where(TrustBundle.tenant_id == tenant_id)
+    if endpoint_group_ids is None:
+        return statement
+    if not endpoint_group_ids:
+        return statement.where(false())
+    return statement.where(TrustBundle.group_id.in_(endpoint_group_ids))
+
+
+def _endpoint_group_scope_exists(
+    tenant_id: uuid.UUID,
+    endpoint_group_ids: frozenset[uuid.UUID],
+):
+    return exists(
+        select(EndpointGroupMembership.endpoint_id).where(
+            EndpointGroupMembership.tenant_id == tenant_id,
+            EndpointGroupMembership.endpoint_id == Endpoint.id,
+            EndpointGroupMembership.group_id.in_(endpoint_group_ids),
+        )
+    )
+
+
+async def _endpoint_in_group_scope(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    endpoint_id: uuid.UUID,
+    endpoint_group_ids: frozenset[uuid.UUID] | None,
+) -> bool:
+    if endpoint_group_ids is None:
+        return True
+    if not endpoint_group_ids:
+        return False
+    scoped_endpoint_id = await session.scalar(
+        select(EndpointGroupMembership.endpoint_id)
+        .where(
+            EndpointGroupMembership.tenant_id == tenant_id,
+            EndpointGroupMembership.endpoint_id == endpoint_id,
+            EndpointGroupMembership.group_id.in_(endpoint_group_ids),
+        )
+        .limit(1)
+    )
+    return scoped_endpoint_id is not None
+
+
+def _require_unscoped_endpoint_write(auth_context: AuthContext) -> None:
+    if auth_context.endpoint_group_ids is not None:
+        raise HTTPException(status_code=403, detail="group-scoped membership cannot perform tenant-level endpoint writes")
 
 
 def _encode_endpoint_cursor(endpoint: Endpoint) -> str:

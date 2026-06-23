@@ -556,7 +556,6 @@ def main() -> int:
         step("Verifying audit trail")
         audit_logs = app.get("/api/v1/audit-logs", params={"limit": 200})
         required_audit = [
-            ("agent.plan.create", "inventory_search"),
             ("credential.create", credential["id"]),
             ("group.create", group["id"]),
             ("job.discovery.create", discovery_job["id"]),
@@ -568,6 +567,13 @@ def main() -> int:
             ("trust_bundle.create", trust_bundle["id"]),
             ("event.redfish.receive", redfish_event["event_id"]),
         ]
+        agent_plan_audit = any(
+            entry["action"] == "agent.plan.create"
+            and entry.get("result") == "succeeded"
+            and (entry.get("after") or {}).get("intent") == agent_plan.get("intent")
+            and (entry.get("after") or {}).get("message_length") == len("Find smoke test NVIDIA GPU systems")
+            for entry in audit_logs
+        )
         missing_audit = [
             f"{action}:{resource_id}"
             for action, resource_id in required_audit
@@ -578,6 +584,8 @@ def main() -> int:
                 for entry in audit_logs
             )
         ]
+        if not agent_plan_audit:
+            missing_audit.append(f"agent.plan.create:{agent_plan.get('intent')}")
         assert_true(not missing_audit, f"audit trail missing entries: {', '.join(missing_audit)}")
         credential_audit = next(
             entry
