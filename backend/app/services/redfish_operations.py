@@ -3,7 +3,7 @@ import hashlib
 import json
 from typing import Any, Literal
 
-from app.redfish.client import RedfishMethod
+from app.redfish.client import RedfishClientError, RedfishMethod, validate_redfish_uri
 
 
 class RedfishOperationPlanningError(ValueError):
@@ -94,6 +94,7 @@ def _build_reset_requests(
         target = action.get("target")
         if not isinstance(target, str):
             continue
+        target = _safe_redfish_uri(target)
         reset_type = _select_reset_type(
             operation=operation,
             requested=parameters.get("reset_type"),
@@ -140,18 +141,15 @@ def _build_bios_settings_requests(
     if not isinstance(attributes, dict) or not attributes:
         raise RedfishOperationPlanningError("bios_settings requires non-empty parameters.attributes")
 
-    explicit_uri = parameters.get("settings_uri")
-    if isinstance(explicit_uri, str) and explicit_uri.startswith("/redfish/v1/"):
-        return [RedfishOperationRequest(method="PATCH", uri=explicit_uri, body={"Attributes": attributes})]
-
     requests: list[RedfishOperationRequest] = []
     for _uri, payload in _member_resources(resources, "ComputerSystem"):
         bios_uri = ((payload.get("Bios") or {}).get("@odata.id") if isinstance(payload.get("Bios"), dict) else None)
-        if isinstance(bios_uri, str) and bios_uri.startswith("/redfish/v1/"):
+        if isinstance(bios_uri, str):
+            bios_uri = _safe_redfish_uri(bios_uri)
             requests.append(
                 RedfishOperationRequest(
                     method="PATCH",
-                    uri=f"{bios_uri.rstrip('/')}/Settings",
+                    uri=_safe_redfish_uri(f"{bios_uri.rstrip('/')}/Settings"),
                     body={"Attributes": attributes},
                 )
             )
@@ -192,7 +190,7 @@ def _virtual_media_action_requests(
     for _uri, payload in _member_resources(resources, "VirtualMedia"):
         target = _action(payload, action_name).get("target")
         if isinstance(target, str):
-            requests.append(RedfishOperationRequest(method="POST", uri=target, body=body))
+            requests.append(RedfishOperationRequest(method="POST", uri=_safe_redfish_uri(target), body=body))
     if not requests:
         raise RedfishOperationPlanningError(f"no {action_name} action discovered")
     return requests
@@ -221,6 +219,13 @@ def _is_schema_member(uri: str, payload: dict[str, Any], schema_name: str) -> bo
 def _action(payload: dict[str, Any], action_name: str) -> dict[str, Any]:
     action = (payload.get("Actions") or {}).get(action_name)
     return action if isinstance(action, dict) else {}
+
+
+def _safe_redfish_uri(uri: str) -> str:
+    try:
+        return validate_redfish_uri(uri)
+    except RedfishClientError as exc:
+        raise RedfishOperationPlanningError(str(exc)) from exc
 
 
 def _select_reset_type(

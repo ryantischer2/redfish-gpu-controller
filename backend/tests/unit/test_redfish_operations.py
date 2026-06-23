@@ -28,6 +28,25 @@ def test_power_cycle_uses_discovered_reset_action_and_allowable_value() -> None:
     assert requests[0].body == {"ResetType": "PowerCycle"}
 
 
+def test_operation_planning_rejects_escaped_action_target() -> None:
+    system_resource = {
+        "@odata.type": "#ComputerSystem.v1_20_0.ComputerSystem",
+        "Actions": {
+            "#ComputerSystem.Reset": {
+                "target": "/redfish/v1/Systems/1/../../admin",
+                "ResetType@Redfish.AllowableValues": ["PowerCycle"],
+            }
+        },
+    }
+
+    with pytest.raises(RedfishOperationPlanningError, match="dot segments"):
+        build_operation_requests(
+            operation="power_cycle",
+            parameters={},
+            resources={"/redfish/v1/Systems/1": system_resource},
+        )
+
+
 def test_boot_override_requires_explicit_target_parameter() -> None:
     with pytest.raises(RedfishOperationPlanningError, match="parameters.target"):
         build_operation_requests(
@@ -40,7 +59,10 @@ def test_boot_override_requires_explicit_target_parameter() -> None:
 def test_bios_settings_uses_discovered_settings_resource() -> None:
     requests = build_operation_requests(
         operation="bios_settings",
-        parameters={"attributes": {"ProcTurboMode": "Enabled"}},
+        parameters={
+            "attributes": {"ProcTurboMode": "Enabled"},
+            "settings_uri": "/redfish/v1/Managers/1/../../admin",
+        },
         resources={"/redfish/v1/Systems/1": SYSTEM_RESOURCE},
     )
 

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from app.redfish.client import DeterministicRedfishClient, RedfishClientError
+from app.redfish.client import DeterministicRedfishClient, RedfishClientError, validate_redfish_uri
 
 
 class FakeResponse:
@@ -60,3 +60,22 @@ def test_redfish_write_requests_still_require_explicit_write_mode() -> None:
 
     with pytest.raises(RedfishClientError, match="writes are disabled"):
         asyncio.run(client.request("POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset"))
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "/redfish/v1/../../admin",
+        "/redfish/v1/%2e%2e/admin",
+        "/redfish/v1/Systems%2f..%2fadmin",
+        "/redfish/v1\\Systems\\1",
+        "https://evil.example.test/redfish/v1/",
+    ],
+)
+def test_redfish_uri_validation_rejects_path_escape(uri: str) -> None:
+    with pytest.raises(RedfishClientError):
+        validate_redfish_uri(uri)
+
+
+def test_redfish_uri_validation_allows_redfish_relative_paths() -> None:
+    assert validate_redfish_uri("/redfish/v1/Systems/1") == "/redfish/v1/Systems/1"
