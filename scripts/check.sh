@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PYTHONPYCACHEPREFIX="${PYTHONPYCACHEPREFIX:-/private/tmp/redfish_pycache}" \
+PYTHONPYCACHEPREFIX="${PYTHONPYCACHEPREFIX:-/tmp/redfish_pycache}" \
   python3 -m py_compile $(find backend/app scripts -name "*.py")
 
 if [ -x ".venv312/bin/python" ]; then
