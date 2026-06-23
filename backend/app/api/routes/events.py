@@ -1,5 +1,6 @@
 import uuid
 import hmac
+import json
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -7,7 +8,14 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_permission, session_dep, tenant_id_dep
+from app.api.deps import (
+    _decode_bearer_claims,
+    auth_context_dep,
+    has_permission,
+    require_permission,
+    session_dep,
+    tenant_id_dep,
+)
 from app.core.config import get_settings
 from app.models import Endpoint, EventLog, Tenant
 from app.services.audit import record_audit
@@ -88,30 +96,93 @@ async def list_events(
 
 
 @router.websocket("/ws/{tenant_id}")
-async def websocket_updates(websocket: WebSocket, tenant_id: uuid.UUID) -> None:
-    settings = get_settings()
-    token = websocket.query_params.get("token")
-    if settings.event_ingest_secret:
-        if not token or not hmac.compare_digest(token, settings.event_ingest_secret):
-            await websocket.close(code=1008)
-            return
-    elif settings.environment == "production":
-        await websocket.close(code=1008)
+async def websocket_updates(
+    websocket: WebSocket,
+    tenant_id: uuid.UUID,
+    session: AsyncSession = Depends(session_dep),
+) -> None:
+    if not await _authorize_event_websocket(websocket, tenant_id, session):
         return
     await websocket.accept()
+    await websocket.send_json({"type": "connection.ready", "tenant_id": str(tenant_id)})
     await websocket.send_json(
         {
-            "type": "connection.ready",
-            "tenant_id": str(tenant_id),
-            "message": "WebSocket channel ready; Redis fanout wiring is a worker milestone.",
+            "type": "events.snapshot",
+            "events": [
+                item.model_dump(mode="json")
+                for item in await _recent_event_responses(session, tenant_id, limit=25)
+            ],
         }
     )
     try:
         while True:
             message = await websocket.receive_text()
-            await websocket.send_json({"type": "echo", "payload": message})
+            if _is_websocket_ping(message):
+                await websocket.send_json({"type": "pong"})
     except WebSocketDisconnect:
         return
+
+
+async def _authorize_event_websocket(
+    websocket: WebSocket,
+    tenant_id: uuid.UUID,
+    session: AsyncSession,
+) -> bool:
+    token = websocket.query_params.get("token")
+    if not token:
+        await websocket.close(code=1008)
+        return False
+    try:
+        token_tenant_id, actor_user_id = _websocket_claim_ids(token)
+        if token_tenant_id != tenant_id:
+            await websocket.close(code=1008)
+            return False
+        context = await auth_context_dep(
+            authorization=f"Bearer {token}",
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            session=session,
+        )
+    except HTTPException:
+        await websocket.close(code=1008)
+        return False
+    if context.tenant_id != tenant_id or not has_permission(context.permissions, "events:read"):
+        await websocket.close(code=1008)
+        return False
+    return True
+
+
+async def _recent_event_responses(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    *,
+    limit: int,
+) -> list[EventLogRead]:
+    result = await session.scalars(
+        select(EventLog)
+        .where(EventLog.tenant_id == tenant_id)
+        .order_by(EventLog.created_at.desc(), EventLog.id.desc())
+        .limit(limit)
+    )
+    return [_event_response(event) for event in result]
+
+
+def _websocket_claim_ids(token: str) -> tuple[uuid.UUID, uuid.UUID]:
+    claims = _decode_bearer_claims(f"Bearer {token}")
+    try:
+        return uuid.UUID(str(claims["tenant_id"])), uuid.UUID(str(claims["sub"]))
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=401, detail="invalid websocket token claims") from exc
+
+
+def _is_websocket_ping(message: str) -> bool:
+    if message == "ping":
+        return True
+    try:
+        payload = json.loads(message)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(payload, dict) and payload.get("type") == "ping"
 
 
 def _event_response(event: EventLog) -> EventLogRead:

@@ -1,14 +1,16 @@
 import asyncio
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from jose import jwt
+from starlette.websockets import WebSocketDisconnect
 
 from app.api.deps import session_dep
 from app.api.routes.events import _event_endpoint_id, _event_response, _redfish_event_payload, router as events_router
 from app.core.config import get_settings
-from app.models import Endpoint, EventLog
+from app.models import Endpoint, EventLog, TenantMembership, User
 
 
 def test_event_response_summarizes_payload_without_dumping_raw_json() -> None:
@@ -122,3 +124,123 @@ def test_event_route_validates_limit_and_returns_tenant_events(monkeypatch) -> N
         response = client.get(f"/api/v1/events?limit={invalid_limit}", headers=headers)
         assert response.status_code == 422
     get_settings.cache_clear()
+
+
+def test_event_websocket_requires_events_read_and_sends_snapshot(monkeypatch) -> None:
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    user = User(
+        id=uuid.uuid4(),
+        email="viewer@example.com",
+        display_name="Viewer",
+        is_active=True,
+    )
+    membership = TenantMembership(
+        tenant_id=tenant_id,
+        user_id=user.id,
+        roles=["viewer"],
+        group_permissions={},
+    )
+    event = EventLog(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        event_type="StatusChange",
+        severity="OK",
+        payload={"EventType": "StatusChange", "Message": "Snapshot event"},
+        created_at=datetime(2026, 6, 23, tzinfo=UTC),
+    )
+
+    class FakeSession:
+        async def get(self, model, key):
+            if model is User and key == user.id:
+                return user
+            return None
+
+        async def scalar(self, _query):
+            return membership
+
+        async def scalars(self, _query):
+            return [event]
+
+    async def fake_session_dep():
+        yield FakeSession()
+
+    app = FastAPI()
+    app.include_router(events_router, prefix="/api/v1")
+    app.dependency_overrides[session_dep] = fake_session_dep
+    token = _signed_event_token(tenant_id=tenant_id, user_id=user.id)
+
+    with TestClient(app).websocket_connect(f"/api/v1/ws/{tenant_id}?token={token}") as websocket:
+        ready = websocket.receive_json()
+        snapshot = websocket.receive_json()
+        websocket.send_text("ping")
+        text_pong = websocket.receive_json()
+        websocket.send_text('{"type":"ping"}')
+        json_pong = websocket.receive_json()
+
+    assert ready == {"type": "connection.ready", "tenant_id": str(tenant_id)}
+    assert snapshot["type"] == "events.snapshot"
+    assert snapshot["events"][0]["message"] == "Snapshot event"
+    assert text_pong == {"type": "pong"}
+    assert json_pong == {"type": "pong"}
+    get_settings.cache_clear()
+
+
+def test_event_websocket_rejects_wrong_tenant_token(monkeypatch) -> None:
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    get_settings.cache_clear()
+    path_tenant_id = uuid.uuid4()
+    token_tenant_id = uuid.uuid4()
+    user = User(
+        id=uuid.uuid4(),
+        email="viewer@example.com",
+        display_name="Viewer",
+        is_active=True,
+    )
+    membership = TenantMembership(
+        tenant_id=token_tenant_id,
+        user_id=user.id,
+        roles=["viewer"],
+        group_permissions={},
+    )
+
+    class FakeSession:
+        async def get(self, model, key):
+            if model is User and key == user.id:
+                return user
+            return None
+
+        async def scalar(self, _query):
+            return membership
+
+    async def fake_session_dep():
+        yield FakeSession()
+
+    app = FastAPI()
+    app.include_router(events_router, prefix="/api/v1")
+    app.dependency_overrides[session_dep] = fake_session_dep
+    token = _signed_event_token(tenant_id=token_tenant_id, user_id=user.id)
+
+    try:
+        with TestClient(app).websocket_connect(f"/api/v1/ws/{path_tenant_id}?token={token}"):
+            raise AssertionError("websocket should have been rejected")
+    except WebSocketDisconnect as exc:
+        assert exc.code == 1008
+    get_settings.cache_clear()
+
+
+def _signed_event_token(*, tenant_id: uuid.UUID, user_id: uuid.UUID) -> str:
+    now = datetime.now(UTC)
+    claims = {
+        "sub": str(user_id),
+        "tenant_id": str(tenant_id),
+        "iss": "redfish-controller",
+        "aud": "redfish-controller-api",
+        "iat": int(now.timestamp()),
+        "nbf": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=15)).timestamp()),
+        "token_use": "access",
+        "jti": str(uuid.uuid4()),
+    }
+    return jwt.encode(claims, "unit-test-secret", algorithm="HS256")
