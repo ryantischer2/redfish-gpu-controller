@@ -1,6 +1,8 @@
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,14 +12,72 @@ from app.models import CapabilityDiff, CapabilitySnapshot, FirmwareInventoryReco
 router = APIRouter()
 
 
-@router.get("/endpoints/{endpoint_id}/capability-snapshots")
+class CapabilitySnapshotRead(BaseModel):
+    id: uuid.UUID
+    discovered_at: datetime
+    redfish_version: str | None
+    vendor: str | None
+    model: str | None
+    resource_count: int
+    action_count: int
+    firmware_inventory_count: int
+    telemetry_metric_count: int
+    supported_service_names: list[str]
+    unknown_actions: list[dict]
+    capability_fingerprint: str
+
+
+class ResourceNodeRead(BaseModel):
+    uri: str
+    odata_type: str | None
+    name: str | None
+    resource_kind: str
+    status_health: str | None
+    last_seen_at: datetime
+
+
+class GpuInventoryRead(BaseModel):
+    id: uuid.UUID
+    endpoint_id: uuid.UUID
+    gpu_id: str
+    redfish_uri: str
+    model: str | None
+    serial_number: str | None
+    firmware_version: str | None
+    health: str | None
+    state: str | None
+    power_limit_watts: float | None
+    average_power_watts: float | None
+    max_power_watts: float | None
+    min_power_watts: float | None
+    components: list[str]
+    last_seen_at: datetime
+
+
+class CapabilityDiffRead(BaseModel):
+    id: uuid.UUID
+    endpoint_id: uuid.UUID
+    risk_level: str
+    summary: str
+    added_resources: list
+    removed_resources: list
+    changed_resources: list
+    added_actions: list
+    removed_actions: list
+    added_metrics: list
+    removed_metrics: list
+    added_oem_fields: list
+    removed_oem_fields: list
+
+
+@router.get("/endpoints/{endpoint_id}/capability-snapshots", response_model=list[CapabilitySnapshotRead])
 async def list_capability_snapshots(
     endpoint_id: uuid.UUID,
     _permission: None = Depends(require_permission("capability:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=20, ge=1, le=100),
-) -> list[dict]:
+) -> list[CapabilitySnapshotRead]:
     result = await session.scalars(
         select(CapabilitySnapshot)
         .where(CapabilitySnapshot.tenant_id == tenant_id, CapabilitySnapshot.endpoint_id == endpoint_id)
@@ -25,32 +85,32 @@ async def list_capability_snapshots(
         .limit(limit)
     )
     return [
-        {
-            "id": snapshot.id,
-            "discovered_at": snapshot.discovered_at,
-            "redfish_version": snapshot.redfish_version,
-            "vendor": snapshot.vendor,
-            "model": snapshot.model,
-            "resource_count": snapshot.resource_count,
-            "action_count": snapshot.action_count,
-            "firmware_inventory_count": snapshot.firmware_inventory_count,
-            "telemetry_metric_count": snapshot.telemetry_metric_count,
-            "supported_service_names": snapshot.supported_service_names,
-            "unknown_actions": snapshot.unknown_actions,
-            "capability_fingerprint": snapshot.capability_fingerprint,
-        }
+        CapabilitySnapshotRead(
+            id=snapshot.id,
+            discovered_at=snapshot.discovered_at,
+            redfish_version=snapshot.redfish_version,
+            vendor=snapshot.vendor,
+            model=snapshot.model,
+            resource_count=snapshot.resource_count,
+            action_count=snapshot.action_count,
+            firmware_inventory_count=snapshot.firmware_inventory_count,
+            telemetry_metric_count=snapshot.telemetry_metric_count,
+            supported_service_names=snapshot.supported_service_names,
+            unknown_actions=snapshot.unknown_actions,
+            capability_fingerprint=snapshot.capability_fingerprint,
+        )
         for snapshot in result
     ]
 
 
-@router.get("/endpoints/{endpoint_id}/resources")
+@router.get("/endpoints/{endpoint_id}/resources", response_model=list[ResourceNodeRead])
 async def list_resource_nodes(
     endpoint_id: uuid.UUID,
     _permission: None = Depends(require_permission("capability:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=200, ge=1, le=1000),
-) -> list[dict]:
+) -> list[ResourceNodeRead]:
     result = await session.scalars(
         select(ResourceNode)
         .where(ResourceNode.tenant_id == tenant_id, ResourceNode.endpoint_id == endpoint_id)
@@ -58,25 +118,25 @@ async def list_resource_nodes(
         .limit(limit)
     )
     return [
-        {
-            "uri": node.uri,
-            "odata_type": node.odata_type,
-            "name": node.name,
-            "resource_kind": node.resource_kind,
-            "status_health": node.status_health,
-            "last_seen_at": node.last_seen_at,
-        }
+        ResourceNodeRead(
+            uri=node.uri,
+            odata_type=node.odata_type,
+            name=node.name,
+            resource_kind=node.resource_kind,
+            status_health=node.status_health,
+            last_seen_at=node.last_seen_at,
+        )
         for node in result
     ]
 
 
-@router.get("/gpu-inventory")
+@router.get("/gpu-inventory", response_model=list[GpuInventoryRead])
 async def list_gpu_inventory(
     _permission: None = Depends(require_permission("capability:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=500, ge=1, le=5000),
-) -> list[dict]:
+) -> list[GpuInventoryRead]:
     result = await session.scalars(
         select(NormalizedGpu)
         .where(NormalizedGpu.tenant_id == tenant_id)
@@ -99,53 +159,53 @@ async def list_gpu_inventory(
         firmware_by_endpoint.setdefault(record.endpoint_id, []).append(record)
 
     return [
-        {
-            "id": gpu.id,
-            "endpoint_id": gpu.endpoint_id,
-            "gpu_id": gpu.gpu_id,
-            "redfish_uri": gpu.redfish_uri,
-            "model": gpu.model,
-            "serial_number": gpu.serial_number,
-            "firmware_version": gpu.firmware_version,
-            "health": gpu.health,
-            "state": gpu.state,
-            "power_limit_watts": gpu.power_limit_watts,
-            "average_power_watts": gpu.average_power_watts,
-            "max_power_watts": gpu.max_power_watts,
-            "min_power_watts": gpu.min_power_watts,
-            "components": [
+        GpuInventoryRead(
+            id=gpu.id,
+            endpoint_id=gpu.endpoint_id,
+            gpu_id=gpu.gpu_id,
+            redfish_uri=gpu.redfish_uri,
+            model=gpu.model,
+            serial_number=gpu.serial_number,
+            firmware_version=gpu.firmware_version,
+            health=gpu.health,
+            state=gpu.state,
+            power_limit_watts=gpu.power_limit_watts,
+            average_power_watts=gpu.average_power_watts,
+            max_power_watts=gpu.max_power_watts,
+            min_power_watts=gpu.min_power_watts,
+            components=[
                 record.component_id
                 for record in firmware_by_endpoint.get(gpu.endpoint_id, [])
                 if record.component_class in {"gpu_tray", "nvlink_switch", "bmc", "bios", "erot"}
             ][:8],
-            "last_seen_at": gpu.last_seen_at,
-        }
+            last_seen_at=gpu.last_seen_at,
+        )
         for gpu in gpus
     ]
 
 
-@router.get("/capability-diffs/{diff_id}")
+@router.get("/capability-diffs/{diff_id}", response_model=CapabilityDiffRead)
 async def get_capability_diff(
     diff_id: uuid.UUID,
     _permission: None = Depends(require_permission("capability:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
-) -> dict:
+) -> CapabilityDiffRead:
     diff = await session.get(CapabilityDiff, diff_id)
     if not diff or diff.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="capability diff not found")
-    return {
-        "id": diff.id,
-        "endpoint_id": diff.endpoint_id,
-        "risk_level": diff.risk_level,
-        "summary": diff.summary,
-        "added_resources": diff.added_resources,
-        "removed_resources": diff.removed_resources,
-        "changed_resources": diff.changed_resources,
-        "added_actions": diff.added_actions,
-        "removed_actions": diff.removed_actions,
-        "added_metrics": diff.added_metrics,
-        "removed_metrics": diff.removed_metrics,
-        "added_oem_fields": diff.added_oem_fields,
-        "removed_oem_fields": diff.removed_oem_fields,
-    }
+    return CapabilityDiffRead(
+        id=diff.id,
+        endpoint_id=diff.endpoint_id,
+        risk_level=diff.risk_level,
+        summary=diff.summary,
+        added_resources=diff.added_resources,
+        removed_resources=diff.removed_resources,
+        changed_resources=diff.changed_resources,
+        added_actions=diff.added_actions,
+        removed_actions=diff.removed_actions,
+        added_metrics=diff.added_metrics,
+        removed_metrics=diff.removed_metrics,
+        added_oem_fields=diff.added_oem_fields,
+        removed_oem_fields=diff.removed_oem_fields,
+    )

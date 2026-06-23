@@ -57,11 +57,11 @@ def test_dashboard_response_includes_draft_definition() -> None:
 
     response = _dashboard_response(dashboard)
 
-    assert response["id"] == dashboard.id
-    assert response["name"] == "GPU Firmware"
-    assert response["visibility"] == "team"
-    assert response["definition"]["widgets"][0]["title"] == "Firmware Compliance"
-    assert response["is_draft"] is True
+    assert response.id == dashboard.id
+    assert response.name == "GPU Firmware"
+    assert response.visibility == "team"
+    assert response.definition["widgets"][0]["title"] == "Firmware Compliance"
+    assert response.is_draft is True
 
 
 def test_dashboard_draft_list_uses_read_permission_and_create_uses_write(
@@ -131,12 +131,12 @@ def test_firmware_plan_response_includes_read_model_fields() -> None:
 
     response = _plan_response(plan)
 
-    assert response["id"] == plan.id
-    assert response["status"] == FirmwarePlanStatus.awaiting_approval
-    assert response["component_class"] == "gpu_tray"
-    assert response["target_device_ids"] == ["endpoint-1", "endpoint-2"]
-    assert response["risk_summary"]["severity"] == "warning"
-    assert response["updated_at"] == plan.updated_at
+    assert response.id == plan.id
+    assert response.status == FirmwarePlanStatus.awaiting_approval.value
+    assert response.component_class == "gpu_tray"
+    assert response.target_device_ids == ["endpoint-1", "endpoint-2"]
+    assert response.risk_summary["severity"] == "warning"
+    assert response.updated_at == plan.updated_at
 
 
 def test_firmware_artifact_response_includes_source_metadata() -> None:

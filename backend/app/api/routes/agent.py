@@ -42,6 +42,34 @@ class FirmwareArtifactRead(BaseModel):
     updated_at: datetime
 
 
+class FirmwarePlanRead(BaseModel):
+    id: uuid.UUID
+    status: str
+    component_class: str
+    target_version: str
+    target_device_ids: list[str]
+    apply_time: str
+    approval_required: bool
+    risk_summary: dict
+    updated_at: datetime
+
+
+class DashboardDraftRead(BaseModel):
+    id: uuid.UUID
+    name: str
+    visibility: str
+    version: int
+    definition: dict
+    is_draft: bool
+    updated_at: datetime
+
+
+class DashboardDraftCreateResponse(BaseModel):
+    id: uuid.UUID
+    definition: dict
+    validation: dict
+
+
 class AgentPlanRead(BaseModel):
     id: uuid.UUID
     actor_user_id: uuid.UUID | None
@@ -118,14 +146,14 @@ async def list_agent_plans(
     return [_agent_plan_response(plan) for plan in result]
 
 
-@router.post("/firmware/plans")
+@router.post("/firmware/plans", response_model=FirmwarePlanRead)
 async def create_firmware_update_plan(
     payload: CreateFirmwareUpdatePlanRequest,
     _permission: None = Depends(require_permission("firmware:plan:create")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
-) -> dict:
+) -> FirmwarePlanRead:
     try:
         plan = await create_firmware_plan(
             session,
@@ -192,13 +220,13 @@ async def create_firmware_artifact(
     return _artifact_response(artifact)
 
 
-@router.get("/firmware/plans")
+@router.get("/firmware/plans", response_model=list[FirmwarePlanRead])
 async def list_firmware_update_plans(
     _permission: None = Depends(require_permission("firmware:plan:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=100, ge=1, le=500),
-) -> list[dict]:
+) -> list[FirmwarePlanRead]:
     result = await session.scalars(
         select(FirmwareUpdatePlan)
         .where(FirmwareUpdatePlan.tenant_id == tenant_id)
@@ -208,14 +236,14 @@ async def list_firmware_update_plans(
     return [_plan_response(plan) for plan in result]
 
 
-@router.post("/dashboards/drafts")
+@router.post("/dashboards/drafts", response_model=DashboardDraftCreateResponse)
 async def create_dashboard_definition_draft(
     payload: CreateDashboardDraftRequest,
     _permission: None = Depends(require_permission("dashboard:write")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
-) -> dict:
+) -> DashboardDraftCreateResponse:
     if not get_settings().dashboard_builder_enabled:
         raise HTTPException(status_code=403, detail="dashboard builder is disabled")
     try:
@@ -242,16 +270,16 @@ async def create_dashboard_definition_draft(
         after={"definition": definition},
     )
     await session.commit()
-    return {"id": dashboard.id, "definition": definition, "validation": {"ok": True}}
+    return DashboardDraftCreateResponse(id=dashboard.id, definition=definition, validation={"ok": True})
 
 
-@router.get("/dashboards/drafts")
+@router.get("/dashboards/drafts", response_model=list[DashboardDraftRead])
 async def list_dashboard_definition_drafts(
     _permission: None = Depends(require_permission("dashboard:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=50, ge=1, le=200),
-) -> list[dict]:
+) -> list[DashboardDraftRead]:
     result = await session.scalars(
         select(DashboardDefinition)
         .where(DashboardDefinition.tenant_id == tenant_id, DashboardDefinition.is_draft.is_(True))
@@ -261,30 +289,30 @@ async def list_dashboard_definition_drafts(
     return [_dashboard_response(dashboard) for dashboard in result]
 
 
-def _plan_response(plan: FirmwareUpdatePlan) -> dict:
-    return {
-        "id": plan.id,
-        "status": plan.status,
-        "component_class": plan.component_class,
-        "target_version": plan.target_version,
-        "target_device_ids": plan.target_device_ids,
-        "apply_time": plan.apply_time,
-        "approval_required": plan.approval_required,
-        "risk_summary": plan.risk_summary,
-        "updated_at": plan.updated_at,
-    }
+def _plan_response(plan: FirmwareUpdatePlan) -> FirmwarePlanRead:
+    return FirmwarePlanRead(
+        id=plan.id,
+        status=plan.status.value if hasattr(plan.status, "value") else str(plan.status),
+        component_class=plan.component_class,
+        target_version=plan.target_version,
+        target_device_ids=plan.target_device_ids,
+        apply_time=plan.apply_time,
+        approval_required=plan.approval_required,
+        risk_summary=plan.risk_summary,
+        updated_at=plan.updated_at,
+    )
 
 
-def _dashboard_response(dashboard: DashboardDefinition) -> dict:
-    return {
-        "id": dashboard.id,
-        "name": dashboard.name,
-        "visibility": dashboard.visibility,
-        "version": dashboard.version,
-        "definition": dashboard.definition,
-        "is_draft": dashboard.is_draft,
-        "updated_at": dashboard.updated_at,
-    }
+def _dashboard_response(dashboard: DashboardDefinition) -> DashboardDraftRead:
+    return DashboardDraftRead(
+        id=dashboard.id,
+        name=dashboard.name,
+        visibility=dashboard.visibility,
+        version=dashboard.version,
+        definition=dashboard.definition,
+        is_draft=dashboard.is_draft,
+        updated_at=dashboard.updated_at,
+    )
 
 
 def _artifact_response(artifact: FirmwareArtifact) -> FirmwareArtifactRead:
