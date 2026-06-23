@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.models import Endpoint, EndpointGroup, EndpointGroupMembership, Job
 from app.schemas.jobs import DiscoveryJobCreate, JobRead, OperationJobCreate, OperationJobPreview
 from app.services.audit import record_audit
+from app.services.endpoint_scope import visible_endpoint_ids
 from app.services.jobs import create_job
 from app.services.operation_confirmation import (
     InvalidOperationConfirmation,
@@ -42,14 +43,21 @@ router = APIRouter()
 @router.get("/jobs", response_model=list[JobRead])
 async def list_jobs(
     _permission: None = Depends(require_permission("job:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[Job]:
     result = await session.scalars(
-        select(Job).where(Job.tenant_id == tenant_id).order_by(Job.created_at.desc()).limit(limit)
+        select(Job).where(Job.tenant_id == tenant_id).order_by(Job.created_at.desc()).limit(500)
     )
-    return list(result)
+    visible_jobs = await _jobs_visible_to_context(
+        session,
+        tenant_id=tenant_id,
+        jobs=list(result),
+        auth_context=auth_context,
+    )
+    return visible_jobs[:limit]
 
 
 @router.post("/jobs/discovery", response_model=JobRead)
@@ -466,6 +474,72 @@ def _require_groups_in_scope(auth_context: AuthContext, group_ids: list[uuid.UUI
         return
     if not set(group_ids).issubset(auth_context.endpoint_group_ids):
         raise HTTPException(status_code=403, detail="one or more groups are outside the membership scope")
+
+
+async def _jobs_visible_to_context(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    jobs: list[Job],
+    auth_context: AuthContext,
+) -> list[Job]:
+    if auth_context.endpoint_group_ids is None:
+        return jobs
+
+    requested_endpoint_ids: set[uuid.UUID] = set()
+    for job in jobs:
+        requested_endpoint_ids.update(_job_endpoint_ids(job))
+    visible_ids = await visible_endpoint_ids(
+        session,
+        tenant_id=tenant_id,
+        endpoint_ids=list(requested_endpoint_ids),
+        endpoint_group_ids=auth_context.endpoint_group_ids,
+    )
+    return [
+        job
+        for job in jobs
+        if _job_visible_to_group_scope(job, auth_context.endpoint_group_ids, visible_ids)
+    ]
+
+
+def _job_visible_to_group_scope(
+    job: Job,
+    endpoint_group_ids: frozenset[uuid.UUID],
+    visible_endpoint_id_values: set[uuid.UUID],
+) -> bool:
+    if job.job_type == "discovery.subnet_scan":
+        group_ids = _job_assigned_group_ids(job)
+        return bool(group_ids) and group_ids.issubset(endpoint_group_ids)
+    if job.job_type.startswith("redfish.operation"):
+        endpoint_ids = _job_endpoint_ids(job)
+        return bool(endpoint_ids) and endpoint_ids.issubset(visible_endpoint_id_values)
+    return False
+
+
+def _job_endpoint_ids(job: Job) -> set[uuid.UUID]:
+    values = (job.parameters or {}).get("endpoint_ids")
+    if not isinstance(values, list):
+        return set()
+    endpoint_ids: set[uuid.UUID] = set()
+    for value in values:
+        try:
+            endpoint_ids.add(uuid.UUID(str(value)))
+        except ValueError:
+            return set()
+    return endpoint_ids
+
+
+def _job_assigned_group_ids(job: Job) -> set[uuid.UUID]:
+    values = (job.parameters or {}).get("assign_group_ids")
+    if not isinstance(values, list):
+        return set()
+    group_ids: set[uuid.UUID] = set()
+    for value in values:
+        try:
+            group_ids.add(uuid.UUID(str(value)))
+        except ValueError:
+            return set()
+    return group_ids
 
 
 def _request_has_permission(

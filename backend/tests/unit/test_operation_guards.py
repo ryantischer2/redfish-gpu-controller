@@ -9,7 +9,12 @@ from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 
 from app.api.deps import AuthContext, session_dep
-from app.api.routes.jobs import _operation_endpoint_query, _require_groups_in_scope, router as jobs_router
+from app.api.routes.jobs import (
+    _jobs_visible_to_context,
+    _operation_endpoint_query,
+    _require_groups_in_scope,
+    router as jobs_router,
+)
 from app.core.config import get_settings
 from app.main import create_app
 from app.models import Job
@@ -27,6 +32,14 @@ class EmptyConfirmationSession:
     async def scalar(self, statement):
         del statement
         return None
+
+
+class VisibleEndpointSession:
+    def __init__(self, endpoint_ids: set[uuid.UUID]) -> None:
+        self.endpoint_ids = endpoint_ids
+
+    async def scalars(self, _statement):
+        return list(self.endpoint_ids)
 
 
 def test_operation_job_create_caps_endpoint_count() -> None:
@@ -124,6 +137,57 @@ def test_operation_endpoint_query_applies_group_scope() -> None:
     assert "EXISTS" in rendered
     assert "endpoint_group_memberships" in rendered
     assert str(group_id) in rendered
+
+
+def test_job_list_scope_hides_cross_group_jobs() -> None:
+    tenant_id = uuid.uuid4()
+    allowed_group_id = uuid.uuid4()
+    blocked_group_id = uuid.uuid4()
+    visible_endpoint_id = uuid.uuid4()
+    blocked_endpoint_id = uuid.uuid4()
+    jobs = [
+        Job(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            job_type="discovery.subnet_scan",
+            parameters={"assign_group_ids": [str(allowed_group_id)]},
+        ),
+        Job(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            job_type="discovery.subnet_scan",
+            parameters={"assign_group_ids": [str(blocked_group_id)]},
+        ),
+        Job(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            job_type="redfish.operation.advisory",
+            parameters={"endpoint_ids": [str(visible_endpoint_id)]},
+        ),
+        Job(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            job_type="redfish.operation.advisory",
+            parameters={"endpoint_ids": [str(blocked_endpoint_id)]},
+        ),
+    ]
+    auth_context = AuthContext(
+        tenant_id=tenant_id,
+        actor_user_id=uuid.uuid4(),
+        permissions=frozenset({"job:read"}),
+        endpoint_group_ids=frozenset({allowed_group_id}),
+    )
+
+    visible_jobs = asyncio.run(
+        _jobs_visible_to_context(
+            VisibleEndpointSession({visible_endpoint_id}),
+            tenant_id=tenant_id,
+            jobs=jobs,
+            auth_context=auth_context,
+        )
+    )
+
+    assert [job.id for job in visible_jobs] == [jobs[0].id, jobs[2].id]
 
 
 def test_virtual_media_attach_parameters_are_redacted_for_job_and_audit(
