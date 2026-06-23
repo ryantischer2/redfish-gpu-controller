@@ -17,6 +17,7 @@ from typing import Any
 
 API_BASE = os.environ.get("REDFISH_API_BASE", "http://127.0.0.1:8001").rstrip("/")
 PLATFORM_TOKEN = os.environ.get("REDFISH_PLATFORM_ADMIN_TOKEN", "local-kind-platform-admin-token")
+EVENT_INGEST_SECRET = os.environ.get("REDFISH_EVENT_INGEST_SECRET", "local-kind-event-ingest-secret")
 TENANT_SLUG = os.environ.get("REDFISH_SMOKE_TENANT", "smoke")
 TENANT_NAME = os.environ.get("REDFISH_SMOKE_TENANT_NAME", "Smoke Test Tenant")
 ADMIN_EMAIL = os.environ.get("REDFISH_SMOKE_EMAIL", "smoke-operator@example.com")
@@ -63,8 +64,14 @@ class ApiClient:
     def get(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
         return self._request("GET", path, params=params)
 
-    def post(self, path: str, payload: dict[str, Any]) -> Any:
-        return self._request("POST", path, payload=payload)
+    def post(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        *,
+        extra_headers: dict[str, str] | None = None,
+    ) -> Any:
+        return self._request("POST", path, payload=payload, extra_headers=extra_headers)
 
     def post_multipart(
         self,
@@ -132,6 +139,7 @@ class ApiClient:
         *,
         payload: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
         url = f"{self.base_url}{path}"
         if params:
@@ -145,6 +153,8 @@ class ApiClient:
             headers["Authorization"] = f"Bearer {self.bearer_token}"
         if self.platform_token:
             headers["X-Platform-Admin-Token"] = self.platform_token
+        if extra_headers:
+            headers.update(extra_headers)
 
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
@@ -471,8 +481,31 @@ def main() -> int:
             f"firmware plan missing from list: {firmware_plans}",
         )
 
+        step("Ingesting Redfish event and verifying event list")
+        redfish_event = app.post(
+            f"/api/v1/events/redfish/{tenant['id']}",
+            {
+                "Events": [
+                    {
+                        "EventType": "StatusChange",
+                        "Severity": "OK",
+                        "Message": f"Smoke Redfish event {RUN_ID}",
+                        "OriginOfCondition": "/redfish/v1/Systems/system",
+                        "EndpointId": endpoint["id"],
+                    }
+                ],
+            },
+            extra_headers={"X-Redfish-Event-Secret": EVENT_INGEST_SECRET},
+        )
+        assert_true(redfish_event.get("accepted") is True, f"Redfish event was not accepted: {redfish_event}")
+        redfish_events = app.get("/api/v1/events", params={"limit": 25})
+        assert_true(
+            any(event.get("message") == f"Smoke Redfish event {RUN_ID}" for event in redfish_events),
+            f"Redfish event missing from list: {redfish_events}",
+        )
+
         step("Verifying audit trail")
-        audit_logs = app.get("/api/v1/audit-logs", params={"limit": 50})
+        audit_logs = app.get("/api/v1/audit-logs", params={"limit": 200})
         required_audit = [
             ("agent.plan.create", "inventory_search"),
             ("credential.create", credential["id"]),
@@ -483,6 +516,7 @@ def main() -> int:
             ("dashboard.draft.create", dashboard["id"]),
             ("firmware.artifact.create", firmware_artifact["id"]),
             ("firmware.plan.create", firmware_plan["id"]),
+            ("event.redfish.receive", redfish_event["event_id"]),
         ]
         missing_audit = [
             f"{action}:{resource_id}"

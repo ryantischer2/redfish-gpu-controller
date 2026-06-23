@@ -234,8 +234,10 @@ def test_agent_plan_permissions_are_not_capability_read() -> None:
     operator_permissions = _permissions_for_roles(["operator"])
 
     assert "capability:read" in viewer_permissions
+    assert "events:read" in viewer_permissions
     assert "agent:plan:read" not in viewer_permissions
     assert "agent:plan:create" not in viewer_permissions
+    assert "events:read" in operator_permissions
     assert "agent:plan:read" in operator_permissions
     assert "agent:plan:create" in operator_permissions
 

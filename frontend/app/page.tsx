@@ -3,6 +3,7 @@ import {
   Bot,
   Boxes,
   ChartNoAxesColumn,
+  BellRing,
   FileUp,
   Gauge,
   KeyRound,
@@ -35,6 +36,7 @@ export default async function Home() {
     approvals,
     dashboards,
     auditLogs,
+    redfishEvents,
     usingDemoData
   } = await loadControllerState();
   const session = await getControllerSession();
@@ -76,6 +78,9 @@ export default async function Home() {
           </a>
           <a href="#jobs" title="Discovery and polling jobs">
             <Activity size={18} /> Jobs
+          </a>
+          <a href="#events" title="Redfish events">
+            <BellRing size={18} /> Events
           </a>
           <a href="#audit" title="Audit log">
             <ShieldCheck size={18} /> Audit
@@ -505,6 +510,37 @@ export default async function Home() {
           </section>
 
           <section className="grid">
+            <div className="panel" id="events">
+              <div className="panel-header">
+                <h2>Redfish Events</h2>
+                <span className="subtle">showing {Math.min(redfishEvents.length, 8)} of {redfishEvents.length} recent</span>
+              </div>
+              <div className="list">
+                {redfishEvents.length === 0 ? (
+                  <div className="list-row">
+                    <strong>No events received</strong>
+                    <span className="subtle">Configure BMC event subscriptions to post Redfish events into this tenant.</span>
+                  </div>
+                ) : (
+                  redfishEvents.slice(0, 8).map((event) => (
+                    <div className="list-row" key={event.id}>
+                      <div className="row-title">
+                        <strong>{event.eventType}</strong>
+                        <span className="subtle">{new Date(event.createdAt).toLocaleString()}</span>
+                      </div>
+                      <span className="subtle">{event.message}</span>
+                      <div className="chips">
+                        <span className={event.severity.toLowerCase() === "critical" ? "chip warn-chip" : "chip"}>
+                          {event.severity}
+                        </span>
+                        {event.origin ? <span className="chip">{event.origin}</span> : null}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
             <div className="panel" id="audit">
               <div className="panel-header">
                 <h2>Audit Log</h2>

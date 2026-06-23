@@ -243,6 +243,26 @@ export type AuditLog = {
   created_at: string;
 };
 
+export type RedfishEvent = {
+  id: string;
+  endpointId: string | null;
+  eventType: string;
+  severity: string;
+  message: string;
+  origin: string | null;
+  createdAt: string;
+};
+
+type ApiRedfishEvent = {
+  id: string;
+  endpoint_id: string | null;
+  event_type: string;
+  severity: string | null;
+  message: string;
+  origin: string | null;
+  created_at: string;
+};
+
 export type Tenant = {
   id: string;
   name: string;
@@ -493,6 +513,7 @@ export async function loadControllerState() {
     groups,
     jobs,
     auditLogs,
+    redfishEvents,
     dashboardDrafts,
     firmwarePlanResponse,
     firmwareArtifactResponse,
@@ -503,6 +524,7 @@ export async function loadControllerState() {
       apiGet<Group[]>("/api/v1/groups"),
       apiGet<Job[]>("/api/v1/jobs"),
       apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25"),
+      apiGet<ApiRedfishEvent[]>("/api/v1/events?limit=25"),
       apiGet<ApiDashboardDefinition[]>("/api/v1/dashboards/drafts?limit=25"),
       apiGet<ApiFirmwarePlan[]>("/api/v1/firmware/plans?limit=25"),
       apiGet<ApiFirmwareArtifact[]>("/api/v1/firmware/artifacts?limit=25"),
@@ -527,6 +549,7 @@ export async function loadControllerState() {
     approvals: liveTenant ? liveFirmwarePlans.filter(isApprovalRequest).map(toApprovalRequest) : demoApprovals,
     dashboards: liveTenant ? (dashboardDrafts ?? []).map(toDashboardDefinition) : demoDashboards,
     auditLogs: auditLogs ?? [],
+    redfishEvents: liveTenant ? (redfishEvents ?? []).map(toRedfishEvent) : demoRedfishEvents,
     usingDemoData: !liveTenant
   };
 }
@@ -661,6 +684,18 @@ function toFirmwareArtifact(artifact: ApiFirmwareArtifact): FirmwareArtifact {
   };
 }
 
+function toRedfishEvent(event: ApiRedfishEvent): RedfishEvent {
+  return {
+    id: event.id,
+    endpointId: event.endpoint_id,
+    eventType: event.event_type,
+    severity: event.severity ?? "unknown",
+    message: event.message,
+    origin: event.origin,
+    createdAt: event.created_at
+  };
+}
+
 function formatCompatibilityValue(value: unknown): string {
   if (Array.isArray(value)) {
     return value.map(formatCompatibilityValue).join(", ");
@@ -768,6 +803,18 @@ const demoApprovals: ApprovalRequest[] = [
     severity: "high_risk",
     affectedEndpoints: 42,
     requiredConfirmation: "Preview and confirmation required"
+  }
+];
+
+const demoRedfishEvents: RedfishEvent[] = [
+  {
+    id: "event-1",
+    endpointId: null,
+    eventType: "StatusChange",
+    severity: "OK",
+    message: "Simulator event stream ready",
+    origin: "/redfish/v1/Systems/system",
+    createdAt: "2026-06-10T15:20:00Z"
   }
 ];
 
