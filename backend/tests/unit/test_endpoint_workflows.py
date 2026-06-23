@@ -4,8 +4,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi import FastAPI
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
+from app.api.deps import session_dep
 from app.api.routes.endpoints import (
     EndpointCsvUpload,
     _create_csv_preview_token,
@@ -17,7 +20,9 @@ from app.api.routes.endpoints import (
     _parse_port,
     _parse_uuid_list,
     _verify_csv_preview_token,
+    router as endpoints_router,
 )
+from app.core.config import get_settings
 from app.core.crypto import encrypt_secret
 from app.models import Credential, Endpoint, EndpointGroup
 from app.services.credentials import preview_credential_for_endpoint, resolve_credential_for_endpoint
@@ -312,6 +317,80 @@ def test_credential_preview_does_not_return_decrypted_secret_material() -> None:
     assert preview.password_configured is True
     assert "user-endpoint" not in serialized
     assert "secret-endpoint" not in serialized
+
+
+def test_credential_list_route_returns_redacted_metadata_and_validates_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    credential = _credential(
+        tenant_id=tenant_id,
+        endpoint_id=uuid.uuid4(),
+        group_id=None,
+        name="Production BMC read",
+        priority=10,
+    )
+    credential.created_at = datetime(2026, 6, 23, tzinfo=UTC)
+    credential.updated_at = datetime(2026, 6, 23, tzinfo=UTC)
+    app = FastAPI()
+    app.include_router(endpoints_router, prefix="/api/v1")
+
+    class FakeSession:
+        async def scalars(self, _query):
+            return [credential]
+
+    async def fake_session_dep():
+        yield FakeSession()
+
+    app.dependency_overrides[session_dep] = fake_session_dep
+    client = TestClient(app)
+    headers = {
+        "X-Tenant-ID": str(tenant_id),
+        "X-Permissions": "credential:read",
+    }
+
+    response = client.get("/api/v1/credentials?limit=1", headers=headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body[0]["id"] == str(credential.id)
+    assert body[0]["name"] == "Production BMC read"
+    rendered = json.dumps(body).lower()
+    assert "username" not in rendered
+    assert "password" not in rendered
+    assert "encrypted" not in rendered
+    assert "user-production-bmc-read" not in rendered
+    assert "secret-production-bmc-read" not in rendered
+    for invalid_limit in ("0", "-1", "501"):
+        invalid_response = client.get(f"/api/v1/credentials?limit={invalid_limit}", headers=headers)
+        assert invalid_response.status_code == 422
+    get_settings.cache_clear()
+
+
+def test_credential_list_route_requires_credential_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    app = FastAPI()
+    app.include_router(endpoints_router, prefix="/api/v1")
+
+    class FakeSession:
+        async def scalars(self, _query):
+            return []
+
+    async def fake_session_dep():
+        yield FakeSession()
+
+    app.dependency_overrides[session_dep] = fake_session_dep
+    client = TestClient(app)
+
+    response = client.get(
+        "/api/v1/credentials?limit=1",
+        headers={"X-Tenant-ID": str(tenant_id), "X-Permissions": "endpoint:read"},
+    )
+
+    assert response.status_code == 403
+    get_settings.cache_clear()
 
 
 def _credential(

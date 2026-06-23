@@ -28,6 +28,25 @@ export type Group = {
   labels: Record<string, string>;
 };
 
+export type CredentialRecord = {
+  id: string;
+  name: string;
+  scope: string;
+  priority: number;
+  enabled: boolean;
+  updatedAt: string;
+};
+
+type ApiCredentialRecord = {
+  id: string;
+  name: string;
+  group_id: string | null;
+  endpoint_id: string | null;
+  priority: number;
+  enabled: boolean;
+  updated_at: string;
+};
+
 export type Job = {
   id: string;
   job_type: string;
@@ -353,6 +372,26 @@ async function apiGet<T>(path: string): Promise<T | null> {
   return response.json();
 }
 
+async function apiGetOptional<T>(path: string, allowedStatuses: number[]): Promise<T | null> {
+  if (!(await hasLiveTenant())) {
+    return null;
+  }
+
+  const response = await fetch(`${apiBase}${path}`, {
+    headers: await apiHeaders(),
+    cache: "no-store"
+  });
+
+  if (allowedStatuses.includes(response.status)) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(`API request failed: ${response.status}`);
+  }
+
+  return response.json();
+}
+
 export async function apiPostJson<T>(path: string, payload: Record<string, unknown>): Promise<T | null> {
   if (!(await hasLiveTenant())) {
     return null;
@@ -511,6 +550,7 @@ export async function loadControllerState() {
   const [
     endpointResponse,
     groups,
+    credentials,
     jobs,
     auditLogs,
     redfishEvents,
@@ -522,6 +562,7 @@ export async function loadControllerState() {
     await Promise.all([
       apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
       apiGet<Group[]>("/api/v1/groups"),
+      apiGetOptional<ApiCredentialRecord[]>("/api/v1/credentials?limit=100", [403]),
       apiGet<Job[]>("/api/v1/jobs"),
       apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25"),
       apiGet<ApiRedfishEvent[]>("/api/v1/events?limit=25"),
@@ -536,10 +577,13 @@ export async function loadControllerState() {
   const liveFirmwarePlans = (firmwarePlanResponse ?? []).map(toFirmwarePlan);
   const liveFirmwareArtifacts = (firmwareArtifactResponse ?? []).map(toFirmwareArtifact);
   const liveAgentPlans = (agentPlanResponse ?? []).map(toAgentSession);
+  const liveCredentials =
+    endpoints && groups ? (credentials ?? []).map((credential) => toCredentialRecord(credential, endpoints, groups)) : [];
 
   return {
     endpoints: endpoints ?? demoEndpoints,
     groups: groups ?? demoGroups,
+    credentials: liveTenant ? liveCredentials : demoCredentials,
     jobs: jobs ?? demoJobs,
     agentPlans: liveTenant ? liveAgentPlans : demoAgentPlans,
     capabilitySnapshots: liveTenant ? liveCapabilitySnapshots ?? [] : demoCapabilitySnapshots,
@@ -639,6 +683,34 @@ function toAgentSession(plan: ApiAgentPlan): AgentSession {
   };
 }
 
+function toCredentialRecord(
+  credential: ApiCredentialRecord,
+  endpoints: Endpoint[],
+  groups: Group[]
+): CredentialRecord {
+  const endpoint = credential.endpoint_id
+    ? endpoints.find((item) => item.id === credential.endpoint_id)
+    : null;
+  const group = credential.group_id ? groups.find((item) => item.id === credential.group_id) : null;
+  const scope = endpoint
+    ? `endpoint: ${endpoint.hostname}`
+    : credential.endpoint_id
+      ? `endpoint: ${credential.endpoint_id}`
+      : group
+        ? `group: ${group.name}`
+        : credential.group_id
+          ? `group: ${credential.group_id}`
+          : "tenant default";
+  return {
+    id: credential.id,
+    name: credential.name,
+    scope,
+    priority: credential.priority,
+    enabled: credential.enabled,
+    updatedAt: credential.updated_at
+  };
+}
+
 function toDashboardDefinition(dashboard: ApiDashboardDefinition): DashboardDefinition {
   const widgets = dashboard.definition.widgets ?? [];
   return {
@@ -732,6 +804,25 @@ const demoAgentPlans: AgentSession[] = [{
   safeToExecute: false,
   requiresApproval: true
 }];
+
+const demoCredentials: CredentialRecord[] = [
+  {
+    id: "cred-tenant",
+    name: "Production BMC read",
+    scope: "tenant default",
+    priority: 100,
+    enabled: true,
+    updatedAt: "2026-06-10T15:13:00Z"
+  },
+  {
+    id: "cred-ring1",
+    name: "Firmware Ring 1 override",
+    scope: "group: Firmware Ring 1",
+    priority: 50,
+    enabled: true,
+    updatedAt: "2026-06-10T15:14:00Z"
+  }
+];
 
 const demoCapabilitySnapshots: CapabilitySnapshot[] = [
   {

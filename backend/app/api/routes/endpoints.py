@@ -343,11 +343,13 @@ async def list_credentials(
     _permission: None = Depends(require_permission("credential:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
+    limit: int = Query(default=100, ge=1, le=500),
 ) -> list[Credential]:
     result = await session.scalars(
         select(Credential)
         .where(Credential.tenant_id == tenant_id)
         .order_by(Credential.priority, Credential.name)
+        .limit(limit)
     )
     return list(result)
 

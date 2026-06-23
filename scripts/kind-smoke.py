@@ -391,6 +391,16 @@ def main() -> int:
         )
         credential_preview = app.post(f"/api/v1/endpoints/{endpoint['id']}/credentials/preview", {})
         assert_true(credential_preview.get("credential_id") == credential["id"], "endpoint credential did not resolve")
+        credentials = app.get("/api/v1/credentials", params={"limit": 25})
+        matching_credential = next((item for item in credentials if item.get("id") == credential["id"]), None)
+        assert_true(matching_credential is not None, f"credential missing from redacted list: {credentials}")
+        credential_list_text = json.dumps(matching_credential).lower()
+        assert_true(
+            "username" not in credential_list_text
+            and "password" not in credential_list_text
+            and "encrypted" not in credential_list_text,
+            f"credential list leaked secret metadata: {matching_credential}",
+        )
 
         step("Previewing and importing endpoint CSV")
         csv_hostname = f"csv-bmc-{RUN_ID}"

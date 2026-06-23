@@ -27,6 +27,7 @@ export default async function Home() {
   const {
     endpoints,
     groups,
+    credentials,
     jobs,
     agentPlans,
     capabilitySnapshots,
@@ -67,7 +68,7 @@ export default async function Home() {
           <a href="#gpu-inventory" title="NVIDIA GPU inventory">
             <Gauge size={18} /> GPU Inventory
           </a>
-          <a href="#credential-candidate" title="Credential vault">
+          <a href="#credentials" title="Credential vault">
             <KeyRound size={18} /> Credentials
           </a>
           <a href="#approvals" title="Firmware approvals">
@@ -261,6 +262,37 @@ export default async function Home() {
                       </span>
                     </div>
                   ))}
+                </div>
+              </div>
+
+              <div className="panel" id="credentials">
+                <div className="panel-header">
+                  <h2>Credentials</h2>
+                  <span className="subtle">showing {Math.min(credentials.length, 6)} of {credentials.length} loaded</span>
+                </div>
+                <div className="list">
+                  {credentials.length === 0 ? (
+                    <div className="list-row">
+                      <strong>No credentials saved</strong>
+                      <span className="subtle">Store tenant, group, or endpoint-scoped BMC credentials.</span>
+                    </div>
+                  ) : (
+                    credentials.slice(0, 6).map((credential) => (
+                      <div className="list-row" key={credential.id}>
+                        <div className="row-title">
+                          <strong>{credential.name}</strong>
+                          <span className="subtle">priority {credential.priority}</span>
+                        </div>
+                        <span className="subtle">{credential.scope}</span>
+                        <div className="chips">
+                          <span className={credential.enabled ? "chip" : "chip warn-chip"}>
+                            {credential.enabled ? "enabled" : "disabled"}
+                          </span>
+                          <span className="chip">secret material hidden</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
 
