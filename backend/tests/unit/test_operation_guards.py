@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -13,7 +14,12 @@ from app.core.config import get_settings
 from app.main import create_app
 from app.models import Job
 from app.models.domain import JobStatus
-from app.schemas.jobs import MAX_OPERATION_ENDPOINTS, OperationJobCreate
+from app.schemas.jobs import MAX_OPERATION_ENDPOINTS, JobRead, OperationJobCreate
+from app.services.operation_parameters import (
+    execution_operation_parameters,
+    persisted_operation_parameters,
+    public_job_parameters,
+)
 from app.workers.tasks import _validate_executable_operation_job
 
 
@@ -118,6 +124,83 @@ def test_operation_endpoint_query_applies_group_scope() -> None:
     assert "EXISTS" in rendered
     assert "endpoint_group_memberships" in rendered
     assert str(group_id) in rendered
+
+
+def test_virtual_media_attach_parameters_are_redacted_for_job_and_audit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CREDENTIAL_MASTER_KEY", "unit-test-operation-parameter-key")
+    get_settings.cache_clear()
+    try:
+        raw_parameters = {
+            "image": "https://user:pass@images.example.test/boot.iso?token=secret",
+            "inserted": True,
+            "write_protected": True,
+        }
+
+        persisted = persisted_operation_parameters(
+            operation="virtual_media_attach",
+            parameters=raw_parameters,
+            execution_enabled=True,
+        )
+        public = public_job_parameters({"operation": "virtual_media_attach", "parameters": persisted})
+
+        assert "execution_parameters_encrypted" in persisted
+        assert raw_parameters["image"] not in str(persisted)
+        assert raw_parameters["image"] not in str(public)
+        assert "execution_parameters_encrypted" not in str(public)
+        assert public["parameters"]["image"]["redacted"] is True
+        assert public["parameters"]["image"]["hostname"] == "images.example.test"
+        assert "token" not in str(public)
+        assert execution_operation_parameters({"parameters": persisted}) == raw_parameters
+    finally:
+        get_settings.cache_clear()
+
+
+def test_advisory_virtual_media_attach_does_not_store_execution_parameters() -> None:
+    raw_parameters = {"image": "https://images.example.test/boot.iso?token=secret"}
+
+    persisted = persisted_operation_parameters(
+        operation="virtual_media_attach",
+        parameters=raw_parameters,
+        execution_enabled=False,
+    )
+
+    assert "execution_parameters_encrypted" not in persisted
+    assert raw_parameters["image"] not in str(persisted)
+    assert persisted["image"]["redacted"] is True
+
+
+def test_job_read_redacts_private_operation_parameters(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CREDENTIAL_MASTER_KEY", "unit-test-operation-parameter-key")
+    get_settings.cache_clear()
+    try:
+        raw_parameters = {"image": "https://images.example.test/boot.iso?token=secret"}
+        persisted = persisted_operation_parameters(
+            operation="virtual_media_attach",
+            parameters=raw_parameters,
+            execution_enabled=True,
+        )
+        job = Job(
+            id=uuid.uuid4(),
+            tenant_id=uuid.uuid4(),
+            created_by_user_id=uuid.uuid4(),
+            job_type="redfish.operation.virtual_media_attach",
+            status=JobStatus.queued,
+            progress=0,
+            parameters={"operation": "virtual_media_attach", "parameters": persisted},
+            result={},
+            error=None,
+        )
+        job.created_at = job.updated_at = datetime.now(UTC)
+
+        response = JobRead.model_validate(job).model_dump(mode="json")
+
+        assert raw_parameters["image"] not in str(response)
+        assert "execution_parameters_encrypted" not in str(response)
+        assert response["parameters"]["parameters"]["image"]["redacted"] is True
+    finally:
+        get_settings.cache_clear()
 
 
 def test_discovery_group_assignment_rejects_groups_outside_scope() -> None:

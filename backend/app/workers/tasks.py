@@ -14,6 +14,7 @@ from app.schemas.jobs import MAX_OPERATION_ENDPOINTS
 from app.services.credentials import resolve_credential_for_endpoint
 from app.services.audit import record_audit
 from app.services.inventory_persistence import persist_exploration_result
+from app.services.operation_parameters import execution_operation_parameters
 from app.services.operation_resources import resource_payloads_for_operation
 from app.services.operation_safety import evaluate_operation_safety, operation_safety_payload
 from app.services.redfish import redfish_base_url, scan_targets
@@ -240,6 +241,7 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
 
             params = job.parameters or {}
             operation = str(params["operation"])
+            operation_parameters = execution_operation_parameters(params)
             confirmation_record = await _validate_executable_operation_job(session, job, operation, params)
             endpoint_ids = [uuid.UUID(str(endpoint_id)) for endpoint_id in params.get("endpoint_ids", [])]
             endpoint_result = await session.scalars(
@@ -263,7 +265,7 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
                 )
                 requests = build_operation_requests(
                     operation=operation,
-                    parameters=params.get("parameters") or {},
+                    parameters=operation_parameters,
                     resources=resources,
                 )
                 if len(requests) > MAX_OPERATION_REQUESTS_PER_ENDPOINT:

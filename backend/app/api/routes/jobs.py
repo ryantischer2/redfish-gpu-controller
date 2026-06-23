@@ -26,6 +26,7 @@ from app.services.operation_confirmation import (
     token_fingerprint,
     verify_operation_confirmation_token,
 )
+from app.services.operation_parameters import persisted_operation_parameters, public_job_parameters
 from app.services.operation_resources import resource_payloads_for_operation
 from app.services.operation_safety import evaluate_operation_safety, operation_safety_payload
 from app.services.redfish_operations import (
@@ -207,8 +208,14 @@ async def create_operation_job(
         ) from exc
 
     operation_targets = consumed_confirmation.operation_targets or []
-    safe_parameters = payload.model_dump(mode="json", exclude={"confirmation_token"})
-    mode = "execution-enabled" if get_settings().redfish_operation_execution_enabled else "advisory"
+    settings = get_settings()
+    mode = "execution-enabled" if settings.redfish_operation_execution_enabled else "advisory"
+    safe_parameters = payload.model_dump(mode="json", exclude={"confirmation_token", "parameters"})
+    safe_parameters["parameters"] = persisted_operation_parameters(
+        operation=payload.operation,
+        parameters=payload.parameters,
+        execution_enabled=settings.redfish_operation_execution_enabled,
+    )
     job_type = f"redfish.operation.{payload.operation}" if mode == "execution-enabled" else "redfish.operation.advisory"
     safe_parameters["mode"] = mode
     safe_parameters["policy"] = {
@@ -239,11 +246,10 @@ async def create_operation_job(
         resource_type="job",
         resource_id=str(job.id),
         sensitivity="high_risk",
-        after=safe_parameters,
+        after=public_job_parameters(safe_parameters),
     )
     await session.commit()
     await session.refresh(job)
-    settings = get_settings()
     if settings.job_dispatch_enabled and settings.redfish_operation_execution_enabled:
         try:
             redfish_operation.delay(str(job.id))

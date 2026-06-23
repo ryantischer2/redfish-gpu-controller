@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.domain import JobStatus
 from app.schemas.common import OrmModel
+from app.services.operation_parameters import public_job_parameters
 
 MAX_OPERATION_ENDPOINTS = 100
 DNS_NAME_PATTERN = re.compile(
@@ -140,6 +141,11 @@ class JobRead(OrmModel):
     error: str | None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("parameters", mode="before")
+    @classmethod
+    def redact_private_parameters(cls, value):
+        return public_job_parameters(value if isinstance(value, dict) else {})
 
 
 class CsvImportPreview(BaseModel):
