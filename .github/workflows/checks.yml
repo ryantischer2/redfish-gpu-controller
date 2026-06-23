@@ -5,8 +5,33 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+  schedule:
+    - cron: "0 10 * * 1"
 
 jobs:
+  local-check-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: azure/setup-helm@v5
+      - name: Install check dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+          python -m pip install -e "backend[dev]"
+          (cd frontend && npm ci)
+      - name: Run local check script
+        run: ./scripts/check.sh
+
   backend:
     runs-on: ubuntu-latest
     steps:
@@ -51,12 +76,28 @@ jobs:
         run: helm lint charts/redfish-controller
       - name: Render Kind chart
         run: helm template redfish charts/redfish-controller -f charts/redfish-controller/values-kind.yaml >/tmp/redfish-kind.yaml
+      - name: Render Kind chart with NetworkPolicies
+        run: |
+          helm template redfish charts/redfish-controller \
+            -f charts/redfish-controller/values-kind.yaml \
+            --set networkPolicy.enabled=true \
+            >/tmp/redfish-kind-netpol.yaml
       - name: Assert Kind simulator render
         run: |
+          if grep -q "secretRef:" /tmp/redfish-kind.yaml; then
+            echo "rendered chart must not use broad envFrom secretRef imports" >&2
+            exit 1
+          fi
+          grep -q "name: REDIS_URL" /tmp/redfish-kind.yaml
+          grep -q "startupProbe:" /tmp/redfish-kind.yaml
           grep -q "redfish-controller-simulator" /tmp/redfish-kind.yaml
           grep -q "app.redfish_simulator:app" /tmp/redfish-kind.yaml
           grep -q "containerPort: 8080" /tmp/redfish-kind.yaml
           grep -q "path: /redfish/v1/" /tmp/redfish-kind.yaml
+          grep -q "kind: NetworkPolicy" /tmp/redfish-kind-netpol.yaml
+          grep -q "component: migration" /tmp/redfish-kind-netpol.yaml
+          grep -q "port: 5432" /tmp/redfish-kind-netpol.yaml
+          grep -q "port: 8080" /tmp/redfish-kind-netpol.yaml
       - name: Reject weak production chart values
         run: |
           if helm template redfish charts/redfish-controller --set config.environment=production >/tmp/redfish-prod.yaml 2>/tmp/redfish-prod.err; then
@@ -86,3 +127,36 @@ jobs:
         run: |
           npm ci
           npm audit --audit-level=high
+
+  kind-smoke:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: azure/setup-helm@v5
+      - uses: azure/setup-kubectl@v4
+      - name: Install Kind
+        run: |
+          curl -fsSL -o kind https://kind.sigs.k8s.io/dl/v0.29.0/kind-linux-amd64
+          chmod +x kind
+          sudo mv kind /usr/local/bin/kind
+      - name: Build and smoke test chart in Kind
+        env:
+          CLUSTER_NAME: redfish-ci-${{ github.run_id }}
+          KEEP_PORT_FORWARDS: "false"
+          WAIT_TIMEOUT: 10m
+        run: ./scripts/kind-dev.sh
+      - name: Cleanup Kind cluster
+        if: always()
+        env:
+          CLUSTER_NAME: redfish-ci-${{ github.run_id }}
+        run: kind delete cluster --name "${CLUSTER_NAME}" || true
