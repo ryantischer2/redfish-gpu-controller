@@ -23,6 +23,7 @@ type WorkflowFormsProps = {
   groups: Group[];
   endpoints: Endpoint[];
   testFixturesEnabled: boolean;
+  canUseAgent: boolean;
   canManageTrust: boolean;
   canCreateDashboards: boolean;
 };
@@ -69,6 +70,7 @@ export function WorkflowForms({
   groups,
   endpoints,
   testFixturesEnabled,
+  canUseAgent,
   canManageTrust,
   canCreateDashboards
 }: WorkflowFormsProps) {
@@ -460,17 +462,19 @@ export function WorkflowForms({
         <FormStatus message={firmwarePlanState.message} status={firmwarePlanState.status} />
       </form>
 
-      <form className="form-block" id="agent-request" action={agentAction}>
-        <h3>Agent Request</h3>
-        <div className="field">
-          <label htmlFor="agent">Prompt</label>
-          <input id="agent" name="prompt" placeholder="Show DGX systems below firmware baseline" />
-        </div>
-        <button className="button primary" title="Create a safe agent plan" disabled={agentPending}>
-          <Bot size={16} /> {agentPending ? "Planning" : "Plan"}
-        </button>
-        <FormStatus message={agentState.message} status={agentState.status} />
-      </form>
+      {canUseAgent ? (
+        <form className="form-block" id="agent-request" action={agentAction}>
+          <h3>Agent Request</h3>
+          <div className="field">
+            <label htmlFor="agent">Prompt</label>
+            <input id="agent" name="prompt" placeholder="Show DGX systems below firmware baseline" />
+          </div>
+          <button className="button primary" title="Create a safe agent plan" disabled={agentPending}>
+            <Bot size={16} /> {agentPending ? "Planning" : "Plan"}
+          </button>
+          <FormStatus message={agentState.message} status={agentState.status} />
+        </form>
+      ) : null}
 
       {canCreateDashboards ? (
         <form className="form-block" id="dashboard-draft" action={dashboardAction}>

@@ -589,7 +589,7 @@ export async function loadControllerState() {
       apiGetOptional<ApiDashboardDefinition[]>("/api/v1/dashboards/drafts?limit=25", [403]),
       apiGet<ApiFirmwarePlan[]>("/api/v1/firmware/plans?limit=25"),
       apiGet<ApiFirmwareArtifact[]>("/api/v1/firmware/artifacts?limit=25"),
-      apiGet<ApiAgentPlan[]>("/api/v1/agent/plans?limit=10")
+      apiGetOptional<ApiAgentPlan[]>("/api/v1/agent/plans?limit=10", [403])
     ]);
   const endpoints = Array.isArray(endpointResponse) ? endpointResponse : endpointResponse?.items;
   const liveCapabilitySnapshots = endpoints ? await loadCapabilitySnapshots(endpoints) : null;

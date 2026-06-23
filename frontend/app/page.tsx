@@ -50,6 +50,7 @@ export default async function Home() {
   const testFixturesEnabled = process.env.TEST_FIXTURES_ENABLED === "true";
   const canManageTrust =
     !session || session.roles.some((role) => role === "tenant_admin" || role === "operator");
+  const canUseAgent = canManageTrust;
   const canCreateDashboards = canManageTrust;
 
   return (
@@ -63,9 +64,11 @@ export default async function Home() {
           <a href="#endpoints" title="Endpoint inventory">
             <Network size={18} /> Endpoints
           </a>
-          <a href="#agent-request" title="Agent planner">
-            <Bot size={18} /> Agent
-          </a>
+          {canUseAgent ? (
+            <a href="#agent-request" title="Agent planner">
+              <Bot size={18} /> Agent
+            </a>
+          ) : null}
           <a href="#groups" title="Endpoint groups">
             <Layers3 size={18} /> Groups
           </a>
@@ -220,42 +223,44 @@ export default async function Home() {
             </div>
 
             <div className="side-stack">
-              <div className="panel" id="agent-plan">
-                <div className="panel-header">
-                  <h2>Agent Plan</h2>
-                  <span className="subtle">{agentPlans.length} recent</span>
-                </div>
-                <div className="list">
-                  {agentPlans.length === 0 ? (
-                    <div className="list-row">
-                      <strong>No agent plans yet</strong>
-                      <span className="subtle">Submit an agent request to create a constrained, policy-checked plan.</span>
-                    </div>
-                  ) : (
-                    agentPlans.slice(0, 4).map((plan) => (
-                      <div className="list-row" key={plan.id}>
-                        <div className="row-title">
-                          <strong>{plan.prompt}</strong>
-                          <span className="subtle">{new Date(plan.createdAt).toLocaleString()}</span>
-                        </div>
-                        <span className="subtle">{plan.response}</span>
-                        <div className="chips">
-                          <span className={plan.requiresApproval ? "chip warn-chip" : "chip"}>
-                            {plan.requiresApproval ? "approval required" : "advisory"}
-                          </span>
-                          <span className="chip">{plan.intent.replaceAll("_", " ")}</span>
-                          {plan.toolCalls.slice(0, 4).map((tool) => (
-                            <span className="chip" key={`${plan.id}-${tool}`}>
-                              {tool}
-                            </span>
-                          ))}
-                        </div>
-                        <span className="subtle">{plan.policy}</span>
+              {canUseAgent ? (
+                <div className="panel" id="agent-plan">
+                  <div className="panel-header">
+                    <h2>Agent Plan</h2>
+                    <span className="subtle">{agentPlans.length} recent</span>
+                  </div>
+                  <div className="list">
+                    {agentPlans.length === 0 ? (
+                      <div className="list-row">
+                        <strong>No agent plans yet</strong>
+                        <span className="subtle">Submit an agent request to create a constrained, policy-checked plan.</span>
                       </div>
-                    ))
-                  )}
+                    ) : (
+                      agentPlans.slice(0, 4).map((plan) => (
+                        <div className="list-row" key={plan.id}>
+                          <div className="row-title">
+                            <strong>{plan.prompt}</strong>
+                            <span className="subtle">{new Date(plan.createdAt).toLocaleString()}</span>
+                          </div>
+                          <span className="subtle">{plan.response}</span>
+                          <div className="chips">
+                            <span className={plan.requiresApproval ? "chip warn-chip" : "chip"}>
+                              {plan.requiresApproval ? "approval required" : "advisory"}
+                            </span>
+                            <span className="chip">{plan.intent.replaceAll("_", " ")}</span>
+                            {plan.toolCalls.slice(0, 4).map((tool) => (
+                              <span className="chip" key={`${plan.id}-${tool}`}>
+                                {tool}
+                              </span>
+                            ))}
+                          </div>
+                          <span className="subtle">{plan.policy}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
+              ) : null}
 
               <div className="panel" id="groups">
                 <div className="panel-header">
@@ -664,6 +669,7 @@ export default async function Home() {
             groups={groups}
             endpoints={endpoints}
             testFixturesEnabled={testFixturesEnabled}
+            canUseAgent={canUseAgent}
             canManageTrust={canManageTrust}
             canCreateDashboards={canCreateDashboards}
           />
