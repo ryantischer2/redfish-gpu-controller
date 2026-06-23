@@ -8,7 +8,11 @@ from app.services.redfish_operations import (
     resource_schema_names_for_operation,
 )
 from app.workers import tasks
-from app.workers.tasks import PreparedOperationEndpoint, _execute_prepared_operation_endpoints
+from app.workers.tasks import (
+    PreparedOperationEndpoint,
+    _execute_prepared_operation_endpoints,
+    _operation_execution_results_payload,
+)
 
 
 class FakeResourceNode:
@@ -132,3 +136,8 @@ def test_prepared_operation_executor_honors_concurrency_limit(monkeypatch) -> No
 
     assert peak == 2
     assert len(results) == 6
+    assert results[0].hostname == "bmc-0"
+    assert results[0].requests[0].status_code == 200
+    payload = _operation_execution_results_payload(results)
+    assert payload[0]["endpoint_id"] == str(endpoints[0].endpoint_id)
+    assert payload[0]["requests"][0]["uri"] == "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset"

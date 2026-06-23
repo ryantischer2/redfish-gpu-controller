@@ -37,6 +37,36 @@ class PreparedOperationEndpoint:
     requests: list[RedfishOperationRequest]
 
 
+@dataclass(frozen=True)
+class OperationRequestExecutionResult:
+    method: str
+    uri: str
+    status_code: int
+    elapsed_ms: int
+
+    def as_dict(self) -> dict:
+        return {
+            "method": self.method,
+            "uri": self.uri,
+            "status_code": self.status_code,
+            "elapsed_ms": self.elapsed_ms,
+        }
+
+
+@dataclass(frozen=True)
+class OperationEndpointExecutionResult:
+    endpoint_id: uuid.UUID
+    hostname: str
+    requests: list[OperationRequestExecutionResult]
+
+    def as_dict(self) -> dict:
+        return {
+            "endpoint_id": str(self.endpoint_id),
+            "hostname": self.hostname,
+            "requests": [request.as_dict() for request in self.requests],
+        }
+
+
 @celery_app.task(name="discovery.scan")
 def discovery_scan(job_id: str) -> dict:
     return _run_async_task(_discovery_scan(uuid.UUID(job_id)))
@@ -203,7 +233,7 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
         if not job:
             return {"skipped": "job not found or already claimed"}
 
-        execution_results = []
+        execution_results: list[OperationEndpointExecutionResult] = []
         try:
             if not get_settings().redfish_operation_execution_enabled:
                 raise RuntimeError("Redfish operation execution is disabled")
@@ -275,29 +305,29 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
 
             failed_requests = []
             for endpoint_result in execution_results:
-                for request_result in endpoint_result["requests"]:
+                for request_result in endpoint_result.requests:
                     await record_audit(
                         session,
                         tenant_id=job.tenant_id,
                         actor_user_id=job.created_by_user_id,
                         action="redfish.operation.request",
                         resource_type="endpoint",
-                        resource_id=endpoint_result["endpoint_id"],
+                        resource_id=str(endpoint_result.endpoint_id),
                         sensitivity="high_risk",
                         after={
                             "job_id": str(job.id),
                             "operation": operation,
-                            "method": request_result["method"],
-                            "uri": request_result["uri"],
-                            "status_code": request_result["status_code"],
-                            "elapsed_ms": request_result["elapsed_ms"],
+                            "method": request_result.method,
+                            "uri": request_result.uri,
+                            "status_code": request_result.status_code,
+                            "elapsed_ms": request_result.elapsed_ms,
                         },
-                        result="failed" if request_result["status_code"] >= 400 else "succeeded",
+                        result="failed" if request_result.status_code >= 400 else "succeeded",
                     )
-                    if request_result["status_code"] >= 400:
+                    if request_result.status_code >= 400:
                         failed_requests.append(
-                            f"{endpoint_result['hostname']} {request_result['method']} "
-                            f"{request_result['uri']} returned {request_result['status_code']}"
+                            f"{endpoint_result.hostname} {request_result.method} "
+                            f"{request_result.uri} returned {request_result.status_code}"
                         )
             await session.commit()
 
@@ -306,7 +336,7 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
 
             job.status = JobStatus.succeeded
             job.progress = 100
-            job.result = {"operation": operation, "endpoints": execution_results}
+            job.result = {"operation": operation, "endpoints": _operation_execution_results_payload(execution_results)}
             await record_audit(
                 session,
                 tenant_id=job.tenant_id,
@@ -331,7 +361,10 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
                 resource_type="job",
                 resource_id=str(job.id),
                 sensitivity="high_risk",
-                after={"error": job.error, "partial_results": execution_results},
+                after={
+                    "error": job.error,
+                    "partial_results": _operation_execution_results_payload(execution_results),
+                },
                 result="failed",
             )
             await session.commit()
@@ -403,11 +436,11 @@ async def _execute_prepared_operation_endpoints(
     endpoints: list[PreparedOperationEndpoint],
     *,
     concurrency: int,
-) -> list[dict]:
+) -> list[OperationEndpointExecutionResult]:
     limit = max(1, min(concurrency, 32))
     semaphore = asyncio.Semaphore(limit)
 
-    async def execute_endpoint(endpoint: PreparedOperationEndpoint) -> dict:
+    async def execute_endpoint(endpoint: PreparedOperationEndpoint) -> OperationEndpointExecutionResult:
         async with semaphore:
             client = DeterministicRedfishClient(
                 endpoint.base_url,
@@ -416,7 +449,7 @@ async def _execute_prepared_operation_endpoints(
                 auth=endpoint.auth,
                 allow_writes=True,
             )
-            endpoint_results = []
+            endpoint_results: list[OperationRequestExecutionResult] = []
             for request in endpoint.requests:
                 response = await client.request(
                     request.method,
@@ -425,17 +458,21 @@ async def _execute_prepared_operation_endpoints(
                     headers=request.headers or None,
                 )
                 endpoint_results.append(
-                    {
-                        "method": response.method,
-                        "uri": response.uri,
-                        "status_code": response.status_code,
-                        "elapsed_ms": response.elapsed_ms,
-                    }
+                    OperationRequestExecutionResult(
+                        method=response.method,
+                        uri=response.uri,
+                        status_code=response.status_code,
+                        elapsed_ms=response.elapsed_ms,
+                    )
                 )
-            return {
-                "endpoint_id": str(endpoint.endpoint_id),
-                "hostname": endpoint.hostname,
-                "requests": endpoint_results,
-            }
+            return OperationEndpointExecutionResult(
+                endpoint_id=endpoint.endpoint_id,
+                hostname=endpoint.hostname,
+                requests=endpoint_results,
+            )
 
     return await asyncio.gather(*(execute_endpoint(endpoint) for endpoint in endpoints))
+
+
+def _operation_execution_results_payload(results: list[OperationEndpointExecutionResult]) -> list[dict]:
+    return [result.as_dict() for result in results]
