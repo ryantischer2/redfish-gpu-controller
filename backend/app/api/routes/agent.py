@@ -197,13 +197,13 @@ async def list_firmware_update_plans(
     _permission: None = Depends(require_permission("firmware:plan:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1, le=500),
 ) -> list[dict]:
     result = await session.scalars(
         select(FirmwareUpdatePlan)
         .where(FirmwareUpdatePlan.tenant_id == tenant_id)
         .order_by(FirmwareUpdatePlan.updated_at.desc())
-        .limit(min(limit, 500))
+        .limit(limit)
     )
     return [_plan_response(plan) for plan in result]
 
@@ -250,13 +250,13 @@ async def list_dashboard_definition_drafts(
     _permission: None = Depends(require_permission("dashboard:write")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict]:
     result = await session.scalars(
         select(DashboardDefinition)
         .where(DashboardDefinition.tenant_id == tenant_id, DashboardDefinition.is_draft.is_(True))
         .order_by(DashboardDefinition.updated_at.desc())
-        .limit(min(limit, 200))
+        .limit(limit)
     )
     return [_dashboard_response(dashboard) for dashboard in result]
 

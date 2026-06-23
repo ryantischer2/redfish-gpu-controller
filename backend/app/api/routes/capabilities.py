@@ -22,7 +22,7 @@ async def list_capability_snapshots(
         select(CapabilitySnapshot)
         .where(CapabilitySnapshot.tenant_id == tenant_id, CapabilitySnapshot.endpoint_id == endpoint_id)
         .order_by(CapabilitySnapshot.discovered_at.desc())
-        .limit(min(limit, 100))
+        .limit(limit)
     )
     return [
         {
@@ -55,7 +55,7 @@ async def list_resource_nodes(
         select(ResourceNode)
         .where(ResourceNode.tenant_id == tenant_id, ResourceNode.endpoint_id == endpoint_id)
         .order_by(ResourceNode.uri)
-        .limit(min(limit, 1000))
+        .limit(limit)
     )
     return [
         {

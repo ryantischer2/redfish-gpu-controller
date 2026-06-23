@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -172,13 +172,13 @@ async def list_audit_logs(
     _permission: None = Depends(require_permission("audit:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1, le=500),
 ) -> list[AuditLog]:
     query: Select[tuple[AuditLog]] = (
         select(AuditLog)
         .where(AuditLog.tenant_id == tenant_id)
         .order_by(AuditLog.created_at.desc())
-        .limit(min(limit, 500))
+        .limit(limit)
     )
     result = await session.scalars(query)
     return list(result)

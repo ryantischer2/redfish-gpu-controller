@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,10 +43,10 @@ async def list_jobs(
     _permission: None = Depends(require_permission("job:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1, le=500),
 ) -> list[Job]:
     result = await session.scalars(
-        select(Job).where(Job.tenant_id == tenant_id).order_by(Job.created_at.desc()).limit(min(limit, 500))
+        select(Job).where(Job.tenant_id == tenant_id).order_by(Job.created_at.desc()).limit(limit)
     )
     return list(result)
 
