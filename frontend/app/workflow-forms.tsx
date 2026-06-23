@@ -9,13 +9,13 @@ import {
   createEndpointGroup,
   createFirmwarePlanAction,
   createManualEndpoint,
-  importEndpointCsv,
   previewRedfishOperationAction,
   queueSubnetDiscovery,
+  reviewEndpointCsvAction,
   seedResetFixture,
   submitRedfishOperationAction
 } from "./actions";
-import type { OperationActionState, WorkflowActionState } from "./actions";
+import type { CsvImportActionState, OperationActionState, WorkflowActionState } from "./actions";
 import type { Endpoint, Group, RedfishOperationName } from "@/lib/api";
 
 type WorkflowFormsProps = {
@@ -30,6 +30,11 @@ const initialWorkflowActionState: WorkflowActionState = {
 };
 
 const initialOperationActionState: OperationActionState = {
+  status: "idle",
+  message: ""
+};
+
+const initialCsvActionState: CsvImportActionState = {
   status: "idle",
   message: ""
 };
@@ -71,7 +76,7 @@ export function WorkflowForms({ groups, endpoints, testFixturesEnabled }: Workfl
     createCredentialCandidate,
     initialWorkflowActionState
   );
-  const [csvState, csvAction, csvPending] = useActionState(importEndpointCsv, initialWorkflowActionState);
+  const [csvState, csvAction, csvPending] = useActionState(reviewEndpointCsvAction, initialCsvActionState);
   const [fixtureState, fixtureAction, fixturePending] = useActionState(seedResetFixture, initialWorkflowActionState);
   const [agentState, agentAction, agentPending] = useActionState(createAgentPlanAction, initialWorkflowActionState);
   const [dashboardState, dashboardAction, dashboardPending] = useActionState(
@@ -303,9 +308,21 @@ export function WorkflowForms({ groups, endpoints, testFixturesEnabled }: Workfl
           <label htmlFor="csv-file">File</label>
           <input id="csv-file" name="file" type="file" accept=".csv,text/csv" required />
         </div>
-        <button className="button primary" title="Import endpoint CSV" disabled={csvPending}>
-          <FileUp size={16} /> {csvPending ? "Importing" : "Import CSV"}
-        </button>
+        <CsvPreviewSummary state={csvState} />
+        <div className="button-row">
+          <button className="button" name="csv_intent" value="preview" title="Preview endpoint CSV" disabled={csvPending}>
+            <FileUp size={16} /> {csvPending ? "Checking" : "Preview"}
+          </button>
+          <button
+            className="button primary"
+            name="csv_intent"
+            value="import"
+            title="Import reviewed endpoint CSV"
+            disabled={csvPending || !csvState.preview?.preview_token}
+          >
+            <PlayCircle size={16} /> {csvPending ? "Importing" : "Import Reviewed CSV"}
+          </button>
+        </div>
         <FormStatus message={csvState.message} status={csvState.status} />
       </form>
 
@@ -469,6 +486,54 @@ function OperationPreviewSummary({ endpoints, state }: { endpoints: Endpoint[]; 
         </div>
       ) : (
         <span className="subtle">No capability blockers returned by preview.</span>
+      )}
+    </div>
+  );
+}
+
+function CsvPreviewSummary({ state }: { state: CsvImportActionState }) {
+  const preview = state.preview;
+  if (!preview) {
+    return null;
+  }
+
+  return (
+    <div className="operation-preview" aria-live="polite">
+      <div className="preview-row">
+        <strong>{preview.filename}</strong>
+        <span className="subtle">
+          {preview.rows_seen} row{preview.rows_seen === 1 ? "" : "s"} · {preview.columns.length} column
+          {preview.columns.length === 1 ? "" : "s"}
+        </span>
+      </div>
+      <div className="preview-counts">
+        <span>{preview.created} create</span>
+        <span>{preview.updated} update</span>
+        <span>{preview.skipped} skipped</span>
+      </div>
+      <div className="preview-row">
+        <span className="subtle">
+          Columns: {preview.columns.length > 0 ? preview.columns.join(", ") : "none detected"}
+        </span>
+        {preview.expires_at ? (
+          <span className="subtle">Preview expires {new Date(preview.expires_at).toLocaleTimeString()}</span>
+        ) : null}
+      </div>
+      {preview.errors.length > 0 ? (
+        <div className="preview-blockers">
+          {preview.errors.slice(0, 4).map((error) => (
+            <span className="pill warn" key={error}>
+              {error}
+            </span>
+          ))}
+          {preview.errors.length > 4 ? (
+            <span className="subtle">
+              {preview.errors.length - 4} more issue{preview.errors.length - 4 === 1 ? "" : "s"}
+            </span>
+          ) : null}
+        </div>
+      ) : (
+        <span className="subtle">No row blockers returned by preview.</span>
       )}
     </div>
   );

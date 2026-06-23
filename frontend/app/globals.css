@@ -169,6 +169,18 @@ select {
   border-color: var(--blue);
 }
 
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.button-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
 .compact-check {
   min-height: 36px;
   align-items: center;
@@ -344,6 +356,16 @@ th {
   font-size: 12px;
 }
 
+.pill.warn {
+  display: inline-flex;
+  border: 1px solid #e3b45a;
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: #fff8e8;
+  color: #6f4a00;
+  font-size: 12px;
+}
+
 .side-stack {
   display: grid;
   gap: 18px;
@@ -456,6 +478,21 @@ th {
 .preview-blockers {
   display: grid;
   gap: 4px;
+}
+
+.preview-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(80px, 1fr));
+  gap: 6px;
+}
+
+.preview-counts span {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: white;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .field {

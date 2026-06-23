@@ -31,6 +31,23 @@ export type OperationActionState = WorkflowActionState & {
   parameterJson?: string;
 };
 
+export type CsvImportActionState = WorkflowActionState & {
+  preview?: CsvImportPreview;
+};
+
+type CsvImportPreview = {
+  filename: string;
+  rows_seen: number;
+  columns: string[];
+  required_columns_present: boolean;
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
+  preview_token: string | null;
+  expires_at: string | null;
+};
+
 type CsvImportResult = {
   filename: string;
   rows_seen: number;
@@ -74,6 +91,20 @@ function formValues(formData: FormData, key: string): string[] {
 function uuidValues(raw: string): string[] {
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   return csvValues(raw).filter((item) => uuidPattern.test(item));
+}
+
+function csvUpload(formData: FormData): File | null {
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) {
+    return null;
+  }
+  return file;
+}
+
+function formWithFile(file: File): FormData {
+  const upload = new FormData();
+  upload.set("file", file);
+  return upload;
 }
 
 function redfishOperationValue(raw: string): RedfishOperationName | null {
@@ -512,34 +543,99 @@ export async function createFirmwarePlanAction(
   }
 }
 
-export async function importEndpointCsv(
-  _previousState: WorkflowActionState,
+export async function previewEndpointCsvAction(
+  previousState: CsvImportActionState,
   formData: FormData
-): Promise<WorkflowActionState> {
-  const file = formData.get("file");
+): Promise<CsvImportActionState> {
+  const file = csvUpload(formData);
 
-  if (!(file instanceof File) || file.size === 0) {
+  if (!file) {
     return { status: "error", message: "Choose a CSV file to preview." };
   }
 
   if (!(await hasLiveTenant())) {
-    return { status: "success", message: `Demo CSV preview ready: ${file.name}.` };
+    return {
+      status: "success",
+      message: `Demo CSV preview ready: ${file.name}.`,
+      preview: {
+        filename: file.name,
+        rows_seen: 3,
+        columns: ["hostname", "address", "group_ids", "labels", "port", "verify_tls"],
+        required_columns_present: true,
+        created: 2,
+        updated: 1,
+        skipped: 0,
+        errors: [],
+        preview_token: "demo-preview-token",
+        expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString()
+      }
+    };
   }
 
   try {
-    const upload = new FormData();
-    upload.set("file", file);
-    const result = await apiPostForm<CsvImportResult>("/api/v1/imports/endpoints/csv", upload);
-    revalidatePath("/");
+    const preview = await apiPostForm<CsvImportPreview>("/api/v1/imports/endpoints/csv/preview", formWithFile(file));
+    if (!preview) {
+      return { status: "error", message: "CSV preview did not return a result.", preview: previousState.preview };
+    }
+    const errorSummary = preview.errors.length > 0 ? ` ${preview.errors.length} row issue${preview.errors.length === 1 ? "" : "s"} found.` : "";
+    const missingRequired = preview.required_columns_present ? "" : " Missing required columns: hostname, address.";
     return {
-      status: result && result.errors.length > 0 ? "error" : "success",
-      message: `${result?.filename ?? file.name}: ${result?.created ?? 0} created, ${
-        result?.updated ?? 0
-      } updated, ${result?.skipped ?? 0} skipped.`
+      status: preview.preview_token ? "success" : "error",
+      message: `${preview.filename}: ${preview.created} create, ${preview.updated} update, ${preview.skipped} skipped.${missingRequired}${errorSummary}`,
+      preview
     };
   } catch (error) {
-    return errorState(error);
+    return { ...errorState(error), preview: previousState.preview };
   }
+}
+
+export async function importEndpointCsv(
+  previousState: CsvImportActionState,
+  formData: FormData
+): Promise<CsvImportActionState> {
+  const file = csvUpload(formData);
+  const previewToken = previousState.preview?.preview_token;
+
+  if (!file) {
+    return { status: "error", message: "Choose a CSV file before importing.", preview: previousState.preview };
+  }
+  if (!previewToken) {
+    return { status: "error", message: "Preview the CSV successfully before importing.", preview: previousState.preview };
+  }
+
+  if (!(await hasLiveTenant())) {
+    return {
+      status: "success",
+      message: `Demo CSV import accepted after preview: ${file.name}.`,
+      preview: previousState.preview
+    };
+  }
+
+  try {
+    const upload = formWithFile(file);
+    upload.set("preview_token", previewToken);
+    const result = await apiPostForm<CsvImportResult>("/api/v1/imports/endpoints/csv", upload);
+    revalidatePath("/");
+    const errors = result?.errors ?? [];
+    return {
+      status: errors.length > 0 ? "error" : "success",
+      message: `${result?.filename ?? file.name}: ${result?.created ?? 0} created, ${
+        result?.updated ?? 0
+      } updated, ${result?.skipped ?? 0} skipped.`,
+      preview: previousState.preview
+    };
+  } catch (error) {
+    return { ...errorState(error), preview: previousState.preview };
+  }
+}
+
+export async function reviewEndpointCsvAction(
+  previousState: CsvImportActionState,
+  formData: FormData
+): Promise<CsvImportActionState> {
+  return value(formData, "csv_intent") === "import"
+    ? importEndpointCsv(previousState, formData)
+    : previewEndpointCsvAction(previousState, formData);
 }
 
 export async function previewRedfishOperationAction(

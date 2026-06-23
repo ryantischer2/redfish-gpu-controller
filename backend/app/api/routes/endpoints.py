@@ -1,11 +1,15 @@
 import base64
 import binascii
 import csv
+import hashlib
+import hmac
 import io
 import json
 import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +37,50 @@ from app.services.credentials import preview_credential_for_endpoint
 from app.services.inventory_persistence import persist_exploration_result
 
 router = APIRouter()
+
+MAX_ENDPOINT_CSV_BYTES = 5 * 1024 * 1024
+MAX_ENDPOINT_CSV_ROWS = 10_000
+CSV_PREVIEW_TOKEN_TTL = timedelta(minutes=15)
+ALLOWED_CSV_CONTENT_TYPES = {
+    "",
+    "application/csv",
+    "application/octet-stream",
+    "application/vnd.ms-excel",
+    "text/csv",
+    "text/plain",
+}
+REQUIRED_CSV_COLUMNS = {"hostname", "address"}
+
+
+@dataclass(frozen=True)
+class EndpointCsvUpload:
+    filename: str
+    rows: list[dict[str, str]]
+    columns: list[str]
+    digest: str
+
+
+@dataclass(frozen=True)
+class PlannedCsvEndpoint:
+    hostname: str
+    payload: dict
+    group_ids: list[uuid.UUID]
+    existing_endpoint_id: uuid.UUID | None
+
+
+@dataclass(frozen=True)
+class EndpointCsvImportPlan:
+    upload: EndpointCsvUpload
+    required_columns_present: bool
+    created: int
+    updated: int
+    skipped: int
+    errors: list[str]
+    planned_endpoints: list[PlannedCsvEndpoint]
+
+    @property
+    def can_import(self) -> bool:
+        return self.required_columns_present and not self.errors
 
 
 @router.get("/groups", response_model=list[GroupRead])
@@ -308,87 +356,105 @@ async def list_credentials(
 async def preview_endpoint_csv(
     _permission: None = Depends(require_permission("endpoint:write")),
     file: UploadFile = File(...),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    session: AsyncSession = Depends(session_dep),
 ) -> CsvImportPreview:
-    rows, columns = await _read_endpoint_csv(file)
-    required = {"hostname", "address"}
-    return CsvImportPreview(
-        filename=file.filename or "upload.csv",
-        rows_seen=len(rows),
-        columns=columns,
-        required_columns_present=required.issubset(set(columns)),
+    upload = await _read_endpoint_csv(file)
+    plan = await _plan_endpoint_csv_import(session, tenant_id, upload)
+    token: str | None = None
+    expires_at: datetime | None = None
+    if plan.can_import:
+        token, expires_at = _create_csv_preview_token(
+            secret=get_settings().jwt_secret,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            upload=upload,
+        )
+    preview = _csv_preview_response(plan, token, expires_at)
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="endpoint.csv_import.preview",
+        resource_type="endpoint",
+        resource_id=None,
+        after={
+            "filename": preview.filename,
+            "rows_seen": preview.rows_seen,
+            "columns": preview.columns,
+            "required_columns_present": preview.required_columns_present,
+            "created": preview.created,
+            "updated": preview.updated,
+            "skipped": preview.skipped,
+            "error_count": len(preview.errors),
+            "digest": upload.digest,
+        },
     )
+    await session.commit()
+    return preview
 
 
 @router.post("/imports/endpoints/csv", response_model=CsvImportResult)
 async def import_endpoint_csv(
     file: UploadFile = File(...),
+    preview_token: str = Form(...),
     _permission: None = Depends(require_permission("endpoint:write")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> CsvImportResult:
-    rows, columns = await _read_endpoint_csv(file)
-    required = {"hostname", "address"}
-    if not required.issubset(set(columns)):
-        raise HTTPException(status_code=400, detail="CSV requires hostname and address columns")
-
-    created = 0
-    updated = 0
-    skipped = 0
-    errors: list[str] = []
-    touched_endpoint_ids: list[str] = []
-
-    for row_number, row in enumerate(rows, start=2):
-        hostname = (row.get("hostname") or "").strip()
-        address = (row.get("address") or "").strip()
-        if not hostname or not address:
-            skipped += 1
-            errors.append(f"row {row_number}: hostname and address are required")
-            continue
-
-        try:
-            group_ids = _parse_uuid_list(row.get("group_ids") or row.get("groups") or "")
-            labels = _parse_labels(row.get("labels") or "")
-            port = _parse_port(row.get("port") or "")
-            verify_tls = _parse_bool(row.get("verify_tls") or "", default=True)
-        except ValueError as exc:
-            skipped += 1
-            errors.append(f"row {row_number}: {exc}")
-            continue
-
-        for group_id in group_ids:
-            await _get_group(session, tenant_id, group_id)
-
-        existing = await session.scalar(
-            select(Endpoint).where(Endpoint.tenant_id == tenant_id, Endpoint.hostname == hostname)
+    upload = await _read_endpoint_csv(file)
+    try:
+        _verify_csv_preview_token(
+            secret=get_settings().jwt_secret,
+            token=preview_token,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            upload=upload,
         )
-        payload = {
-            "address": address,
-            "scheme": (row.get("scheme") or "https").strip() or "https",
-            "port": port,
-            "verify_tls": verify_tls,
-            "labels": labels,
-        }
-        if existing is None:
-            endpoint = Endpoint(tenant_id=tenant_id, hostname=hostname, **payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"CSV import requires a valid preview token: {exc}") from exc
+
+    plan = await _plan_endpoint_csv_import(session, tenant_id, upload)
+    if not plan.can_import:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "CSV import no longer matches a valid preview",
+                "errors": plan.errors,
+                "required_columns_present": plan.required_columns_present,
+            },
+        )
+
+    touched_endpoint_ids: list[str] = []
+    changed_fields: list[dict[str, object]] = []
+    for row in plan.planned_endpoints:
+        if row.existing_endpoint_id is None:
+            endpoint = Endpoint(tenant_id=tenant_id, hostname=row.hostname, **row.payload)
             session.add(endpoint)
             await session.flush()
-            created += 1
+            changed_fields.append({"endpoint_id": str(endpoint.id), "mode": "created"})
         else:
-            endpoint = existing
-            for key, value in payload.items():
+            endpoint = await _get_endpoint(session, tenant_id, row.existing_endpoint_id)
+            changes = {
+                key: {"before": getattr(endpoint, key), "after": value}
+                for key, value in row.payload.items()
+                if getattr(endpoint, key) != value
+            }
+            for key, value in row.payload.items():
                 setattr(endpoint, key, value)
-            updated += 1
-        await _replace_group_memberships(session, tenant_id, endpoint.id, group_ids)
+            changed_fields.append({"endpoint_id": str(endpoint.id), "mode": "updated", "changes": changes})
+        await _replace_group_memberships(session, tenant_id, endpoint.id, row.group_ids)
         touched_endpoint_ids.append(str(endpoint.id))
 
     result = CsvImportResult(
-        filename=file.filename or "upload.csv",
-        rows_seen=len(rows),
-        created=created,
-        updated=updated,
-        skipped=skipped,
-        errors=errors,
+        filename=upload.filename,
+        rows_seen=len(upload.rows),
+        created=plan.created,
+        updated=plan.updated,
+        skipped=plan.skipped,
+        errors=plan.errors,
     )
     await record_audit(
         session,
@@ -399,12 +465,30 @@ async def import_endpoint_csv(
         resource_id=None,
         after={
             **result.model_dump(),
+            "digest": upload.digest,
             "endpoint_ids": touched_endpoint_ids[:1000],
             "endpoint_ids_truncated": len(touched_endpoint_ids) > 1000,
+            "changed_fields": changed_fields[:250],
+            "changed_fields_truncated": len(changed_fields) > 250,
         },
     )
     await session.commit()
     return result
+
+
+def _csv_preview_response(plan: EndpointCsvImportPlan, token: str | None, expires_at: datetime | None) -> CsvImportPreview:
+    return CsvImportPreview(
+        filename=plan.upload.filename,
+        rows_seen=len(plan.upload.rows),
+        columns=plan.upload.columns,
+        required_columns_present=plan.required_columns_present,
+        created=plan.created,
+        updated=plan.updated,
+        skipped=plan.skipped,
+        errors=plan.errors,
+        preview_token=token,
+        expires_at=expires_at,
+    )
 
 
 async def _get_endpoint(session: AsyncSession, tenant_id: uuid.UUID, endpoint_id: uuid.UUID) -> Endpoint:
@@ -584,11 +668,218 @@ def _reset_operation_fixture(endpoint: Endpoint) -> ExplorationResult:
     )
 
 
-async def _read_endpoint_csv(file: UploadFile) -> tuple[list[dict[str, str]], list[str]]:
-    content = (await file.read()).decode("utf-8-sig")
-    reader = csv.DictReader(io.StringIO(content))
-    rows = [dict(row) for row in reader]
-    return rows, list(reader.fieldnames or [])
+async def _read_endpoint_csv(file: UploadFile) -> EndpointCsvUpload:
+    filename = file.filename or "upload.csv"
+    _validate_csv_upload_metadata(filename, file.content_type)
+    raw = await file.read(MAX_ENDPOINT_CSV_BYTES + 1)
+    if len(raw) > MAX_ENDPOINT_CSV_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"CSV upload exceeds {MAX_ENDPOINT_CSV_BYTES // (1024 * 1024)} MiB limit",
+        )
+    try:
+        content = raw.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(content))
+        rows: list[dict[str, str]] = []
+        for index, row in enumerate(reader, start=1):
+            if index > MAX_ENDPOINT_CSV_ROWS:
+                raise HTTPException(status_code=413, detail=f"CSV exceeds {MAX_ENDPOINT_CSV_ROWS} row limit")
+            rows.append({key: value or "" for key, value in row.items() if key is not None})
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="CSV must be UTF-8 encoded") from exc
+    except csv.Error as exc:
+        raise HTTPException(status_code=400, detail=f"CSV could not be parsed: {exc}") from exc
+    return EndpointCsvUpload(
+        filename=filename,
+        rows=rows,
+        columns=list(reader.fieldnames or []),
+        digest=hashlib.sha256(raw).hexdigest(),
+    )
+
+
+async def _plan_endpoint_csv_import(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    upload: EndpointCsvUpload,
+) -> EndpointCsvImportPlan:
+    columns = set(upload.columns)
+    required_columns_present = REQUIRED_CSV_COLUMNS.issubset(columns)
+    errors: list[str] = []
+    planned_rows: list[tuple[int, str, dict, list[uuid.UUID]]] = []
+    seen_hostnames: set[str] = set()
+    requested_group_ids: set[uuid.UUID] = set()
+    candidate_hostnames: set[str] = set()
+
+    if not required_columns_present:
+        missing = ", ".join(sorted(REQUIRED_CSV_COLUMNS - columns))
+        errors.append(f"missing required columns: {missing}")
+
+    for row_number, row in enumerate(upload.rows, start=2):
+        if not required_columns_present:
+            continue
+        try:
+            hostname, payload, group_ids = _parse_endpoint_csv_row(row)
+        except ValueError as exc:
+            errors.append(f"row {row_number}: {exc}")
+            continue
+        if hostname in seen_hostnames:
+            errors.append(f"row {row_number}: duplicate hostname {hostname!r} in upload")
+            continue
+        seen_hostnames.add(hostname)
+        candidate_hostnames.add(hostname)
+        requested_group_ids.update(group_ids)
+        planned_rows.append((row_number, hostname, payload, group_ids))
+
+    existing_by_hostname: dict[str, Endpoint] = {}
+    if candidate_hostnames:
+        result = await session.scalars(
+            select(Endpoint).where(Endpoint.tenant_id == tenant_id, Endpoint.hostname.in_(candidate_hostnames))
+        )
+        existing_by_hostname = {endpoint.hostname: endpoint for endpoint in result.all()}
+
+    if requested_group_ids:
+        result = await session.scalars(
+            select(EndpointGroup).where(
+                EndpointGroup.tenant_id == tenant_id,
+                EndpointGroup.id.in_(requested_group_ids),
+            )
+        )
+        found_group_ids = {group.id for group in result.all()}
+        missing_group_ids = requested_group_ids - found_group_ids
+        if missing_group_ids:
+            missing = ", ".join(sorted(str(group_id) for group_id in missing_group_ids))
+            errors.append(f"group_ids do not exist in tenant: {missing}")
+
+    planned_endpoints = [
+        PlannedCsvEndpoint(
+            hostname=hostname,
+            payload=payload,
+            group_ids=group_ids,
+            existing_endpoint_id=existing_by_hostname[hostname].id if hostname in existing_by_hostname else None,
+        )
+        for _, hostname, payload, group_ids in planned_rows
+    ]
+    committable_endpoints = planned_endpoints if not errors else []
+    return EndpointCsvImportPlan(
+        upload=upload,
+        required_columns_present=required_columns_present,
+        created=sum(1 for endpoint in committable_endpoints if endpoint.existing_endpoint_id is None),
+        updated=sum(1 for endpoint in committable_endpoints if endpoint.existing_endpoint_id is not None),
+        skipped=len(upload.rows) - len(committable_endpoints),
+        errors=errors,
+        planned_endpoints=committable_endpoints,
+    )
+
+
+def _parse_endpoint_csv_row(row: dict[str, str]) -> tuple[str, dict, list[uuid.UUID]]:
+    hostname = (row.get("hostname") or "").strip()
+    address = (row.get("address") or "").strip()
+    scheme = (row.get("scheme") or "https").strip().lower() or "https"
+    if not hostname or not address:
+        raise ValueError("hostname and address are required")
+    if len(hostname) > 255:
+        raise ValueError("hostname must be 255 characters or less")
+    if len(address) > 255:
+        raise ValueError("address must be 255 characters or less")
+    if scheme not in {"http", "https"}:
+        raise ValueError("scheme must be http or https")
+    group_ids = _parse_uuid_list(row.get("group_ids") or row.get("groups") or "")
+    labels = _parse_labels(row.get("labels") or "")
+    port = _parse_port(row.get("port") or "")
+    verify_tls = _parse_bool(row.get("verify_tls") or "", default=True)
+    return (
+        hostname,
+        {
+            "address": address,
+            "scheme": scheme,
+            "port": port,
+            "verify_tls": verify_tls,
+            "labels": labels,
+        },
+        group_ids,
+    )
+
+
+def _validate_csv_upload_metadata(filename: str, content_type: str | None) -> None:
+    normalized_type = (content_type or "").split(";", 1)[0].strip().lower()
+    if normalized_type not in ALLOWED_CSV_CONTENT_TYPES:
+        raise HTTPException(status_code=400, detail="upload must be a CSV file")
+    if "." in filename and not filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="upload filename must end with .csv")
+
+
+def _create_csv_preview_token(
+    *,
+    secret: str,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    upload: EndpointCsvUpload,
+    ttl: timedelta = CSV_PREVIEW_TOKEN_TTL,
+) -> tuple[str, datetime]:
+    expires_at = datetime.fromtimestamp(int((datetime.now(UTC) + ttl).timestamp()), tz=UTC)
+    payload = {
+        "tenant_id": str(tenant_id),
+        "actor_user_id": str(actor_user_id) if actor_user_id else None,
+        "digest": upload.digest,
+        "filename": upload.filename,
+        "rows_seen": len(upload.rows),
+        "expires_at": int(expires_at.timestamp()),
+        "nonce": uuid.uuid4().hex,
+    }
+    payload_segment = _base64url_encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    signature = _sign_csv_preview_token(secret, payload_segment)
+    return f"csvpreview.{payload_segment}.{signature}", expires_at
+
+
+def _verify_csv_preview_token(
+    *,
+    secret: str,
+    token: str | None,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    upload: EndpointCsvUpload,
+    now: datetime | None = None,
+) -> None:
+    if not token:
+        raise ValueError("missing preview token")
+    parts = token.split(".")
+    if len(parts) != 3 or parts[0] != "csvpreview":
+        raise ValueError("invalid preview token format")
+    _, payload_segment, signature = parts
+    expected_signature = _sign_csv_preview_token(secret, payload_segment)
+    if not hmac.compare_digest(signature, expected_signature):
+        raise ValueError("invalid preview token signature")
+    try:
+        payload = json.loads(_base64url_decode(payload_segment).decode("utf-8"))
+        payload_tenant_id = uuid.UUID(payload["tenant_id"])
+        payload_actor_user_id = uuid.UUID(payload["actor_user_id"]) if payload.get("actor_user_id") else None
+        expires_at = datetime.fromtimestamp(int(payload["expires_at"]), tz=UTC)
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError, binascii.Error) as exc:
+        raise ValueError("invalid preview token payload") from exc
+    if (
+        payload_tenant_id != tenant_id
+        or payload_actor_user_id != actor_user_id
+        or payload.get("digest") != upload.digest
+        or payload.get("filename") != upload.filename
+        or payload.get("rows_seen") != len(upload.rows)
+    ):
+        raise ValueError("preview token does not match uploaded CSV")
+    if expires_at <= (now or datetime.now(UTC)):
+        raise ValueError("preview token expired")
+
+
+def _sign_csv_preview_token(secret: str, payload_segment: str) -> str:
+    digest = hmac.new(secret.encode("utf-8"), payload_segment.encode("ascii"), hashlib.sha256).digest()
+    return _base64url_encode(digest)
+
+
+def _base64url_encode(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def _base64url_decode(value: str) -> bytes:
+    padding = "=" * (-len(value) % 4)
+    return base64.urlsafe_b64decode(f"{value}{padding}".encode("ascii"))
 
 
 def _parse_uuid_list(raw: str) -> list[uuid.UUID]:

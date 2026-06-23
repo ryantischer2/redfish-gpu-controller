@@ -147,6 +147,12 @@ class CsvImportPreview(BaseModel):
     rows_seen: int
     columns: list[str]
     required_columns_present: bool
+    created: int = 0
+    updated: int = 0
+    skipped: int = 0
+    errors: list[str] = []
+    preview_token: str | None = None
+    expires_at: datetime | None = None
 
 
 class CsvImportResult(BaseModel):

@@ -1,20 +1,25 @@
 import asyncio
 import json
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
 
 from app.api.routes.endpoints import (
+    EndpointCsvUpload,
+    _create_csv_preview_token,
     _decode_endpoint_cursor,
     _encode_endpoint_cursor,
+    _plan_endpoint_csv_import,
     _parse_bool,
     _parse_labels,
     _parse_port,
     _parse_uuid_list,
+    _verify_csv_preview_token,
 )
 from app.core.crypto import encrypt_secret
-from app.models import Credential, Endpoint
+from app.models import Credential, Endpoint, EndpointGroup
 from app.services.credentials import preview_credential_for_endpoint, resolve_credential_for_endpoint
 
 
@@ -42,6 +47,23 @@ class FakeCredentialSession:
         if group_ids:
             self._results.append(group_credentials or [])
         self._results.append(tenant_credentials or [])
+        self.calls = 0
+
+    async def scalars(self, statement):
+        del statement
+        result = FakeScalarResult(self._results[self.calls])
+        self.calls += 1
+        return result
+
+
+class FakeCsvSession:
+    def __init__(
+        self,
+        *,
+        existing_endpoints: list[Endpoint] | None = None,
+        groups: list[EndpointGroup] | None = None,
+    ) -> None:
+        self._results = [existing_endpoints or [], groups or []]
         self.calls = 0
 
     async def scalars(self, statement):
@@ -79,6 +101,109 @@ def test_csv_import_parsers_accept_production_fields() -> None:
 def test_csv_import_parser_rejects_invalid_labels() -> None:
     with pytest.raises(ValueError):
         _parse_labels("[1,2,3]")
+
+
+def test_csv_import_preview_plan_reports_create_and_update_counts() -> None:
+    tenant_id = uuid.uuid4()
+    group = EndpointGroup(id=uuid.uuid4(), tenant_id=tenant_id, name="rack-a")
+    existing = Endpoint(id=uuid.uuid4(), tenant_id=tenant_id, hostname="existing-bmc", address="10.0.0.1")
+    upload = EndpointCsvUpload(
+        filename="endpoints.csv",
+        rows=[
+            {"hostname": "existing-bmc", "address": "10.0.0.10", "group_ids": str(group.id)},
+            {"hostname": "new-bmc", "address": "10.0.0.11", "scheme": "http", "verify_tls": "false"},
+        ],
+        columns=["hostname", "address", "group_ids", "scheme", "verify_tls"],
+        digest="digest",
+    )
+
+    plan = asyncio.run(
+        _plan_endpoint_csv_import(
+            FakeCsvSession(existing_endpoints=[existing], groups=[group]),
+            tenant_id,
+            upload,
+        )
+    )
+
+    assert plan.can_import is True
+    assert plan.created == 1
+    assert plan.updated == 1
+    assert plan.skipped == 0
+    assert plan.errors == []
+    assert plan.planned_endpoints[0].existing_endpoint_id == existing.id
+
+
+def test_csv_import_preview_plan_blocks_duplicate_or_invalid_rows() -> None:
+    tenant_id = uuid.uuid4()
+    upload = EndpointCsvUpload(
+        filename="endpoints.csv",
+        rows=[
+            {"hostname": "bmc-1", "address": "10.0.0.10"},
+            {"hostname": "bmc-1", "address": "10.0.0.11"},
+            {"hostname": "bmc-2", "address": "10.0.0.12", "scheme": "ftp"},
+        ],
+        columns=["hostname", "address", "scheme"],
+        digest="digest",
+    )
+
+    plan = asyncio.run(_plan_endpoint_csv_import(FakeCsvSession(), tenant_id, upload))
+
+    assert plan.can_import is False
+    assert plan.created == 0
+    assert plan.updated == 0
+    assert plan.skipped == 3
+    assert plan.planned_endpoints == []
+    assert "duplicate hostname" in " ".join(plan.errors)
+    assert "scheme must be http or https" in " ".join(plan.errors)
+
+
+def test_csv_preview_token_is_bound_to_uploaded_content() -> None:
+    tenant_id = uuid.uuid4()
+    actor_user_id = uuid.uuid4()
+    upload = EndpointCsvUpload(
+        filename="endpoints.csv",
+        rows=[{"hostname": "bmc-1", "address": "10.0.0.10"}],
+        columns=["hostname", "address"],
+        digest="digest-a",
+    )
+    token, _expires_at = _create_csv_preview_token(
+        secret="unit-secret",
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        upload=upload,
+        ttl=timedelta(minutes=5),
+    )
+
+    _verify_csv_preview_token(
+        secret="unit-secret",
+        token=token,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        upload=upload,
+    )
+    changed_upload = EndpointCsvUpload(
+        filename="endpoints.csv",
+        rows=upload.rows,
+        columns=upload.columns,
+        digest="digest-b",
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        _verify_csv_preview_token(
+            secret="unit-secret",
+            token=token,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            upload=changed_upload,
+        )
+    with pytest.raises(ValueError, match="expired"):
+        _verify_csv_preview_token(
+            secret="unit-secret",
+            token=token,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            upload=upload,
+            now=datetime.now(UTC) + timedelta(minutes=10),
+        )
 
 
 def test_credential_resolver_prefers_endpoint_scope_over_group_scope() -> None:

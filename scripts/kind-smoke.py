@@ -66,6 +66,65 @@ class ApiClient:
     def post(self, path: str, payload: dict[str, Any]) -> Any:
         return self._request("POST", path, payload=payload)
 
+    def post_multipart(
+        self,
+        path: str,
+        *,
+        fields: dict[str, str] | None = None,
+        files: dict[str, tuple[str, bytes, str]],
+    ) -> Any:
+        boundary = f"----redfish-smoke-{secrets.token_hex(12)}"
+        body_parts: list[bytes] = []
+        for name, value in (fields or {}).items():
+            body_parts.extend(
+                [
+                    f"--{boundary}\r\n".encode("ascii"),
+                    f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("ascii"),
+                    value.encode("utf-8"),
+                    b"\r\n",
+                ]
+            )
+        for name, (filename, content, content_type) in files.items():
+            body_parts.extend(
+                [
+                    f"--{boundary}\r\n".encode("ascii"),
+                    (
+                        f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                        f"Content-Type: {content_type}\r\n\r\n"
+                    ).encode("ascii"),
+                    content,
+                    b"\r\n",
+                ]
+            )
+        body_parts.append(f"--{boundary}--\r\n".encode("ascii"))
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        }
+        if self.bearer_token:
+            headers["Authorization"] = f"Bearer {self.bearer_token}"
+        if self.platform_token:
+            headers["X-Platform-Admin-Token"] = self.platform_token
+
+        request = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=b"".join(body_parts),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                data = response.read()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise HttpSmokeError("POST", path, exc.code, detail) from exc
+        except urllib.error.URLError as exc:
+            raise SmokeError(f"POST {path} failed: {exc.reason}") from exc
+
+        if not data:
+            return {}
+        return json.loads(data.decode("utf-8"))
+
     def _request(
         self,
         method: str,
@@ -322,6 +381,31 @@ def main() -> int:
         )
         credential_preview = app.post(f"/api/v1/endpoints/{endpoint['id']}/credentials/preview", {})
         assert_true(credential_preview.get("credential_id") == credential["id"], "endpoint credential did not resolve")
+
+        step("Previewing and importing endpoint CSV")
+        csv_hostname = f"csv-bmc-{RUN_ID}"
+        csv_content = (
+            "hostname,address,scheme,port,verify_tls\n"
+            f"{csv_hostname},10.255.0.50,https,443,true\n"
+        ).encode("utf-8")
+        csv_preview = app.post_multipart(
+            "/api/v1/imports/endpoints/csv/preview",
+            files={"file": ("endpoints.csv", csv_content, "text/csv")},
+        )
+        assert_true(csv_preview.get("rows_seen") == 1, f"CSV preview row count mismatch: {csv_preview}")
+        assert_true(csv_preview.get("preview_token"), f"CSV preview missing token: {csv_preview}")
+        assert_true(not csv_preview.get("errors"), f"CSV preview returned errors: {csv_preview}")
+        csv_import = app.post_multipart(
+            "/api/v1/imports/endpoints/csv",
+            fields={"preview_token": csv_preview["preview_token"]},
+            files={"file": ("endpoints.csv", csv_content, "text/csv")},
+        )
+        assert_true(
+            csv_import.get("created", 0) + csv_import.get("updated", 0) == 1,
+            f"CSV import did not touch one endpoint: {csv_import}",
+        )
+        assert_true(not csv_import.get("errors"), f"CSV import returned errors: {csv_import}")
+        wait_for_discovered_endpoint(app, hostname=csv_hostname, address="10.255.0.50")
 
         step("Creating protected agent plan and dashboard draft")
         agent_plan = app.post("/api/v1/agent/plan", {"message": "Find smoke test NVIDIA GPU systems"})
