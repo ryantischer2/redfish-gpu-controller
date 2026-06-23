@@ -181,6 +181,13 @@ async function setSessionCookies(result: LoginResult): Promise<void> {
     path: "/",
     expires
   });
+  cookieStore.set(names.sessionPermissionsCookie, result.permissions.join(","), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    path: "/",
+    expires
+  });
   cookieStore.set(names.sessionExpiresCookie, result.expires_at, {
     httpOnly: true,
     sameSite: "lax",

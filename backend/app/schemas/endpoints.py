@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models.domain import EndpointStatus
 from app.schemas.common import OrmModel
@@ -11,7 +11,7 @@ from app.schemas.common import OrmModel
 class EndpointCreate(BaseModel):
     hostname: str = Field(min_length=1, max_length=255)
     address: str = Field(min_length=1, max_length=255)
-    scheme: str = "https"
+    scheme: Literal["http", "https"] = "https"
     port: int = Field(default=443, ge=1, le=65535)
     verify_tls: bool = True
     group_ids: list[uuid.UUID] = Field(default_factory=list)
@@ -21,7 +21,7 @@ class EndpointCreate(BaseModel):
 class EndpointUpdate(BaseModel):
     hostname: str | None = None
     address: str | None = None
-    scheme: str | None = None
+    scheme: Literal["http", "https"] | None = None
     port: int | None = Field(default=None, ge=1, le=65535)
     verify_tls: bool | None = None
     group_ids: list[uuid.UUID] | None = None
@@ -79,6 +79,12 @@ class CredentialCreate(BaseModel):
     group_id: uuid.UUID | None = None
     endpoint_id: uuid.UUID | None = None
     priority: int = 100
+
+    @model_validator(mode="after")
+    def require_single_scope(self) -> "CredentialCreate":
+        if self.group_id and self.endpoint_id:
+            raise ValueError("credential scope must be tenant, group, or endpoint, not both group and endpoint")
+        return self
 
 
 class CredentialRead(OrmModel):

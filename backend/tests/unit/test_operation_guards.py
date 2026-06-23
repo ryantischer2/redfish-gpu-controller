@@ -2,8 +2,12 @@ import asyncio
 import uuid
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.api.deps import session_dep
+from app.api.routes.jobs import router as jobs_router
 from app.core.config import get_settings
 from app.main import create_app
 from app.models import Job
@@ -89,3 +93,36 @@ def test_worker_rejects_persisted_operation_job_over_endpoint_cap() -> None:
                 },
             )
         )
+
+
+def test_discovery_insecure_tls_requires_trust_insecure_permission(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    app = FastAPI()
+    app.include_router(jobs_router, prefix="/api/v1")
+
+    class FakeSession:
+        async def scalars(self, _query):
+            return []
+
+    async def fake_session_dep():
+        yield FakeSession()
+
+    app.dependency_overrides[session_dep] = fake_session_dep
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/jobs/discovery",
+        json={
+            "addresses": ["bmc-1.example.com"],
+            "schemes": ["https"],
+            "ports": [443],
+            "allow_insecure_tls": True,
+        },
+        headers={"X-Tenant-ID": str(tenant_id), "X-Permissions": "discovery:write"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "missing permission: trust:insecure"
+    get_settings.cache_clear()

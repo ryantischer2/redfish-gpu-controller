@@ -25,6 +25,7 @@ from app.api.routes.endpoints import (
 from app.core.config import get_settings
 from app.core.crypto import encrypt_secret
 from app.models import Credential, Endpoint, EndpointGroup, TrustBundle
+from app.schemas.endpoints import CredentialCreate, EndpointCreate
 from app.services.credentials import preview_credential_for_endpoint, resolve_credential_for_endpoint
 
 
@@ -229,6 +230,20 @@ def test_csv_preview_token_is_bound_to_uploaded_content() -> None:
             actor_user_id=actor_user_id,
             upload=upload,
             now=datetime.now(UTC) + timedelta(minutes=10),
+        )
+
+
+def test_endpoint_and_credential_write_schemas_reject_ambiguous_values() -> None:
+    with pytest.raises(ValueError, match="scheme"):
+        EndpointCreate(hostname="bmc-1", address="10.0.0.10", scheme="ftp")
+
+    with pytest.raises(ValueError, match="not both group and endpoint"):
+        CredentialCreate(
+            name="ambiguous",
+            username="operator",
+            password="secret",
+            group_id=uuid.uuid4(),
+            endpoint_id=uuid.uuid4(),
         )
 
 

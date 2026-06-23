@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState, useTransition } from "react";
 import { Bot, DatabaseZap, FileUp, KeyRound, PlayCircle, ScrollText, ShieldCheck, Zap } from "lucide-react";
 import {
   createAgentPlanAction,
@@ -23,9 +23,15 @@ type WorkflowFormsProps = {
   groups: Group[];
   endpoints: Endpoint[];
   testFixturesEnabled: boolean;
+  canWriteEndpoints: boolean;
+  canQueueDiscovery: boolean;
+  canWriteCredentials: boolean;
   canUseAgent: boolean;
   canManageTrust: boolean;
+  canUseInsecureTrust: boolean;
   canCreateDashboards: boolean;
+  canCreateFirmwarePlans: boolean;
+  canRunRedfishOperations: boolean;
 };
 
 const initialWorkflowActionState: WorkflowActionState = {
@@ -70,9 +76,15 @@ export function WorkflowForms({
   groups,
   endpoints,
   testFixturesEnabled,
+  canWriteEndpoints,
+  canQueueDiscovery,
+  canWriteCredentials,
   canUseAgent,
   canManageTrust,
-  canCreateDashboards
+  canUseInsecureTrust,
+  canCreateDashboards,
+  canCreateFirmwarePlans,
+  canRunRedfishOperations
 }: WorkflowFormsProps) {
   const [endpointState, endpointAction, endpointPending] = useActionState(
     createManualEndpoint,
@@ -88,7 +100,9 @@ export function WorkflowForms({
     initialWorkflowActionState
   );
   const [trustState, trustAction, trustPending] = useActionState(createTrustBundleAction, initialWorkflowActionState);
-  const [csvState, csvAction, csvPending] = useActionState(reviewEndpointCsvAction, initialCsvActionState);
+  const [csvState, setCsvState] = useState<CsvImportActionState>(initialCsvActionState);
+  const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [csvPending, startCsvTransition] = useTransition();
   const [fixtureState, fixtureAction, fixturePending] = useActionState(seedResetFixture, initialWorkflowActionState);
   const [agentState, agentAction, agentPending] = useActionState(createAgentPlanAction, initialWorkflowActionState);
   const [dashboardState, dashboardAction, dashboardPending] = useActionState(
@@ -108,9 +122,48 @@ export function WorkflowForms({
     initialOperationActionState
   );
   const preview = operationPreviewState.preview;
+  const hasWriteWorkflow =
+    canRunRedfishOperations ||
+    canWriteEndpoints ||
+    canQueueDiscovery ||
+    canWriteCredentials ||
+    canManageTrust ||
+    (testFixturesEnabled && canWriteEndpoints) ||
+    canCreateFirmwarePlans ||
+    canUseAgent ||
+    canCreateDashboards;
+
+  function runCsvAction(intent: "preview" | "import") {
+    const file = csvFile;
+    if (!file) {
+      setCsvState((state) => ({
+        ...state,
+        status: "error",
+        message: intent === "preview" ? "Choose a CSV file to preview." : "Choose a CSV file before importing."
+      }));
+      return;
+    }
+    const formData = new FormData();
+    formData.set("file", file);
+    formData.set("csv_intent", intent);
+    startCsvTransition(() => {
+      void reviewEndpointCsvAction(csvState, formData).then((nextState) => {
+        setCsvState(nextState);
+      });
+    });
+  }
 
   return (
     <section className="forms" aria-label="Primary workflows">
+      {!hasWriteWorkflow ? (
+        <div className="form-block">
+          <h3>Read-only Access</h3>
+          <span className="subtle">This account can inspect inventory, events, jobs, reports, and audit records.</span>
+        </div>
+      ) : null}
+
+      {canRunRedfishOperations ? (
+      <>
       <form className="form-block operation-block" id="redfish-operation" action={operationPreviewAction}>
         <div className="operation-heading">
           <div>
@@ -188,7 +241,10 @@ export function WorkflowForms({
           <FormStatus message={operationSubmitState.message} status={operationSubmitState.status} />
         </form>
       ) : null}
+      </>
+      ) : null}
 
+      {canWriteEndpoints ? (
       <form className="form-block" id="manual-endpoint" action={endpointAction}>
         <h3>Manual Endpoint</h3>
         <div className="field">
@@ -210,7 +266,9 @@ export function WorkflowForms({
         </button>
         <FormStatus message={endpointState.message} status={endpointState.status} />
       </form>
+      ) : null}
 
+      {canWriteEndpoints ? (
       <form className="form-block" id="create-group" action={groupAction}>
         <h3>Endpoint Group</h3>
         <div className="field">
@@ -226,7 +284,9 @@ export function WorkflowForms({
         </button>
         <FormStatus message={groupState.message} status={groupState.status} />
       </form>
+      ) : null}
 
+      {canQueueDiscovery ? (
       <form className="form-block" id="subnet-discovery" action={discoveryAction}>
         <h3>Discovery</h3>
         <div className="field">
@@ -256,10 +316,12 @@ export function WorkflowForms({
             ))}
           </select>
         </div>
-        <label className="check-row compact-check" htmlFor="allow-insecure-tls">
-          <input id="allow-insecure-tls" name="allow_insecure_tls" type="checkbox" />
-          <span>Allow self-signed lab BMC certificates</span>
-        </label>
+        {canUseInsecureTrust ? (
+          <label className="check-row compact-check" htmlFor="allow-insecure-tls">
+            <input id="allow-insecure-tls" name="allow_insecure_tls" type="checkbox" />
+            <span>Allow self-signed lab BMC certificates</span>
+          </label>
+        ) : null}
         <input type="hidden" name="concurrency" value="128" />
         <input type="hidden" name="timeout_seconds" value="3" />
         <button className="button primary" title="Start discovery" disabled={discoveryPending}>
@@ -267,7 +329,9 @@ export function WorkflowForms({
         </button>
         <FormStatus message={discoveryState.message} status={discoveryState.status} />
       </form>
+      ) : null}
 
+      {canWriteCredentials ? (
       <form className="form-block" id="credential-candidate" action={credentialAction}>
         <h3>Credential Candidate</h3>
         <div className="field">
@@ -313,6 +377,7 @@ export function WorkflowForms({
         </button>
         <FormStatus message={credentialState.message} status={credentialState.status} />
       </form>
+      ) : null}
 
       {canManageTrust ? (
         <form className="form-block" id="trust-settings" action={trustAction}>
@@ -336,10 +401,12 @@ export function WorkflowForms({
             <label htmlFor="pem-bundle">CA certificate bundle</label>
             <textarea id="pem-bundle" name="pem_bundle" rows={5} placeholder="-----BEGIN CERTIFICATE-----" />
           </div>
-          <label className="check-row compact-check" htmlFor="trust-allow-insecure">
-            <input id="trust-allow-insecure" name="allow_insecure" type="checkbox" />
-            <span>High-risk: disable TLS certificate verification for this scope</span>
-          </label>
+          {canUseInsecureTrust ? (
+            <label className="check-row compact-check" htmlFor="trust-allow-insecure">
+              <input id="trust-allow-insecure" name="allow_insecure" type="checkbox" />
+              <span>High-risk: disable TLS certificate verification for this scope</span>
+            </label>
+          ) : null}
           <button className="button primary" title="Save BMC TLS trust setting" disabled={trustPending}>
             <ShieldCheck size={16} /> {trustPending ? "Saving" : "Save Trust"}
           </button>
@@ -347,31 +414,49 @@ export function WorkflowForms({
         </form>
       ) : null}
 
-      <form className="form-block" id="csv-import" action={csvAction}>
+      {canWriteEndpoints ? (
+      <div className="form-block" id="csv-import">
         <h3>CSV Import</h3>
         <div className="field">
           <label htmlFor="csv-file">File</label>
-          <input id="csv-file" name="file" type="file" accept=".csv,text/csv" required />
+          <input
+            id="csv-file"
+            name="file"
+            type="file"
+            accept=".csv,text/csv"
+            required
+            onChange={(event) => {
+              setCsvFile(event.target.files?.[0] ?? null);
+              setCsvState(initialCsvActionState);
+            }}
+          />
         </div>
         <CsvPreviewSummary state={csvState} />
         <div className="button-row">
-          <button className="button" name="csv_intent" value="preview" title="Preview endpoint CSV" disabled={csvPending}>
+          <button
+            className="button"
+            type="button"
+            title="Preview endpoint CSV"
+            disabled={csvPending}
+            onClick={() => runCsvAction("preview")}
+          >
             <FileUp size={16} /> {csvPending ? "Checking" : "Preview"}
           </button>
           <button
             className="button primary"
-            name="csv_intent"
-            value="import"
+            type="button"
             title="Import reviewed endpoint CSV"
             disabled={csvPending || !csvState.preview?.preview_token}
+            onClick={() => runCsvAction("import")}
           >
             <PlayCircle size={16} /> {csvPending ? "Importing" : "Import Reviewed CSV"}
           </button>
         </div>
         <FormStatus message={csvState.message} status={csvState.status} />
-      </form>
+      </div>
+      ) : null}
 
-      {testFixturesEnabled ? (
+      {testFixturesEnabled && canWriteEndpoints ? (
         <form className="form-block" id="test-fixture" action={fixtureAction}>
           <h3>Local Test Fixture</h3>
           <div className="field">
@@ -392,6 +477,7 @@ export function WorkflowForms({
         </form>
       ) : null}
 
+      {canCreateFirmwarePlans ? (
       <form className="form-block" id="firmware-plan" action={firmwarePlanAction}>
         <h3>Firmware Plan</h3>
         <div className="field">
@@ -461,6 +547,7 @@ export function WorkflowForms({
         </button>
         <FormStatus message={firmwarePlanState.message} status={firmwarePlanState.status} />
       </form>
+      ) : null}
 
       {canUseAgent ? (
         <form className="form-block" id="agent-request" action={agentAction}>

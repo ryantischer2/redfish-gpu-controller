@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,11 +55,21 @@ async def list_jobs(
 async def create_discovery_job(
     payload: DiscoveryJobCreate,
     _permission: None = Depends(require_permission("discovery:write")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
+    authorization: str | None = Header(default=None),
+    x_permissions: str | None = Header(default=None),
 ) -> Job:
     settings = get_settings()
+    if payload.allow_insecure_tls and not _request_has_permission(
+        "trust:insecure",
+        authorization=authorization,
+        x_permissions=x_permissions,
+        auth_context=auth_context,
+    ):
+        raise HTTPException(status_code=403, detail="missing permission: trust:insecure")
     if payload.assign_group_ids:
         groups = await session.scalars(
             select(EndpointGroup).where(
@@ -421,3 +431,19 @@ async def _audit_and_require_operation_permission(
         )
         await session.commit()
         raise HTTPException(status_code=403, detail=f"missing permission: {permission}")
+
+
+def _request_has_permission(
+    permission: str,
+    *,
+    authorization: str | None,
+    x_permissions: str | None,
+    auth_context: AuthContext,
+) -> bool:
+    settings = get_settings()
+    if settings.environment != "production" and settings.dev_header_auth_enabled and not authorization:
+        if not x_permissions:
+            return True
+        permissions = {item.strip() for item in x_permissions.split(",") if item.strip()}
+        return permission in permissions or "*" in permissions
+    return has_permission(auth_context.permissions, permission)

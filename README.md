@@ -40,8 +40,24 @@ Without a signed-in user or `NEXT_PUBLIC_DEMO_TENANT_ID`, the UI renders demo da
 
 ## Kubernetes
 
+For local Kubernetes testing, prefer the Kind path below. It builds the local
+images, loads them into Kind, installs every required dependency, starts
+port-forwards, and runs the smoke test.
+
+For a non-Kind cluster, build and push the API/frontend images to a registry
+that the cluster can pull, then pass those image references to Helm:
+
 ```bash
-helm install redfish-controller ./charts/redfish-controller
+docker build -t registry.example.com/redfish-controller-api:0.1.0 backend
+docker build -t registry.example.com/redfish-controller-frontend:0.1.0 frontend
+docker push registry.example.com/redfish-controller-api:0.1.0
+docker push registry.example.com/redfish-controller-frontend:0.1.0
+
+helm upgrade --install redfish-controller ./charts/redfish-controller \
+  --set api.image=registry.example.com/redfish-controller-api:0.1.0 \
+  --set worker.image=registry.example.com/redfish-controller-api:0.1.0 \
+  --set scheduler.image=registry.example.com/redfish-controller-api:0.1.0 \
+  --set frontend.image=registry.example.com/redfish-controller-frontend:0.1.0
 ```
 
 Use `values.yaml` to switch to external PostgreSQL/TimescaleDB or Redis, configure ingress/TLS, storage classes, replicas, and secrets.

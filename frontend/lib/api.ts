@@ -329,12 +329,14 @@ export type LoginResult = {
   tenant_id: string;
   user_id: string;
   roles: string[];
+  permissions: string[];
 };
 
 export type ControllerSession = {
   tenantId: string;
   userId: string;
   roles: string[];
+  permissions: string[];
   expiresAt: string;
 };
 
@@ -345,6 +347,7 @@ const accessTokenCookie = "redfish_access_token";
 const sessionTenantCookie = "redfish_tenant_id";
 const sessionUserCookie = "redfish_user_id";
 const sessionRolesCookie = "redfish_roles";
+const sessionPermissionsCookie = "redfish_permissions";
 const sessionExpiresCookie = "redfish_expires_at";
 
 export async function hasLiveTenant(): Promise<boolean> {
@@ -533,7 +536,11 @@ export async function getControllerSession(): Promise<ControllerSession | null> 
     .split(",")
     .map((role) => role.trim())
     .filter(Boolean);
-  return { tenantId: tenant, userId: user, roles, expiresAt: expires };
+  const permissions = (cookieStore.get(sessionPermissionsCookie)?.value ?? "")
+    .split(",")
+    .map((permission) => permission.trim())
+    .filter(Boolean);
+  return { tenantId: tenant, userId: user, roles, permissions, expiresAt: expires };
 }
 
 export function controllerSessionCookieNames() {
@@ -542,8 +549,57 @@ export function controllerSessionCookieNames() {
     sessionTenantCookie,
     sessionUserCookie,
     sessionRolesCookie,
+    sessionPermissionsCookie,
     sessionExpiresCookie
   };
+}
+
+export function sessionHasPermission(session: ControllerSession | null, permission: string): boolean {
+  if (!session) {
+    return true;
+  }
+  if (session.permissions.length > 0) {
+    return session.permissions.includes("*") || session.permissions.includes(permission);
+  }
+  return fallbackRolePermissions(session.roles).has("*") || fallbackRolePermissions(session.roles).has(permission);
+}
+
+function fallbackRolePermissions(roles: string[]): Set<string> {
+  const permissions = new Set<string>();
+  for (const role of roles) {
+    if (role === "tenant_admin") {
+      permissions.add("*");
+    }
+    if (role === "operator") {
+      [
+        "agent:plan:create",
+        "agent:plan:read",
+        "credential:write",
+        "dashboard:write",
+        "discovery:write",
+        "endpoint:write",
+        "firmware:artifact:write",
+        "firmware:plan:create",
+        "redfish:write",
+        "redfish:operation:bios_settings",
+        "redfish:operation:boot_override",
+        "redfish:operation:power_cycle",
+        "redfish:operation:power_off",
+        "redfish:operation:power_on",
+        "redfish:operation:reset",
+        "redfish:operation:virtual_media_attach",
+        "redfish:operation:virtual_media_detach",
+        "trust:insecure",
+        "trust:write"
+      ].forEach((permission) => permissions.add(permission));
+    }
+    if (role === "viewer") {
+      ["dashboard:read", "endpoint:read", "events:read", "job:read"].forEach((permission) =>
+        permissions.add(permission)
+      );
+    }
+  }
+  return permissions;
 }
 
 export async function previewRedfishOperation(payload: {

@@ -160,6 +160,8 @@ def test_login_issues_signed_bearer_token_for_tenant_member() -> None:
     assert claims["sub"] == str(user.id)
     assert claims["tenant_id"] == str(tenant.id)
     assert claims["roles"] == ["operator"]
+    assert "redfish:operation:reset" in claims["permissions"]
+    assert "redfish:operation:reset" in token.permissions
     assert claims["token_use"] == "access"
     assert claims["aud"] == "redfish-controller-api"
     assert session.committed is True
@@ -262,6 +264,24 @@ def test_trust_permissions_are_operator_only() -> None:
     assert "trust:read" in operator_permissions
     assert "trust:write" in operator_permissions
     assert "trust:insecure" in operator_permissions
+
+
+def test_operator_role_can_preview_supported_redfish_operations() -> None:
+    operator_permissions = _permissions_for_roles(["operator"])
+    operations = {
+        "bios_settings",
+        "boot_override",
+        "power_cycle",
+        "power_off",
+        "power_on",
+        "reset",
+        "virtual_media_attach",
+        "virtual_media_detach",
+    }
+
+    assert "redfish:write" in operator_permissions
+    for operation in operations:
+        assert f"redfish:operation:{operation}" in operator_permissions
 
 
 def test_dev_header_mode_does_not_wildcard_real_bearer_auth(monkeypatch: pytest.MonkeyPatch) -> None:

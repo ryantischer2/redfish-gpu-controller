@@ -45,7 +45,8 @@ async def login_for_access_token(
         raise HTTPException(status_code=403, detail="user is not assigned to this tenant")
 
     roles = list(membership.roles)
-    token, expires_at = create_access_token(user=user, tenant=tenant, roles=roles)
+    permissions = _effective_permissions(membership)
+    token, expires_at = create_access_token(user=user, tenant=tenant, roles=roles, permissions=permissions)
     await record_audit(
         session,
         tenant_id=tenant.id,
@@ -62,10 +63,11 @@ async def login_for_access_token(
         tenant_id=tenant.id,
         user_id=user.id,
         roles=roles,
+        permissions=permissions,
     )
 
 
-def create_access_token(*, user: User, tenant: Tenant, roles: list[str]) -> tuple[str, datetime]:
+def create_access_token(*, user: User, tenant: Tenant, roles: list[str], permissions: list[str]) -> tuple[str, datetime]:
     settings = get_settings()
     issued_at = datetime.now(UTC)
     expires_at = issued_at + timedelta(minutes=settings.access_token_ttl_minutes)
@@ -76,7 +78,7 @@ def create_access_token(*, user: User, tenant: Tenant, roles: list[str]) -> tupl
         "aud": settings.jwt_audience,
         "email": user.email,
         "roles": roles,
-        "permissions": sorted(_permissions_for_roles(roles)),
+        "permissions": permissions,
         "iat": int(issued_at.timestamp()),
         "nbf": int(issued_at.timestamp()),
         "exp": int(expires_at.timestamp()),
@@ -85,3 +87,11 @@ def create_access_token(*, user: User, tenant: Tenant, roles: list[str]) -> tupl
     }
     token = jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
     return token, expires_at
+
+
+def _effective_permissions(membership: TenantMembership) -> list[str]:
+    permissions = _permissions_for_roles(membership.roles)
+    explicit_permissions = membership.group_permissions.get("permissions", [])
+    if isinstance(explicit_permissions, list):
+        permissions.update(str(item) for item in explicit_permissions)
+    return sorted(permissions)

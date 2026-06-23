@@ -17,7 +17,7 @@ import {
   TriangleAlert,
   Upload
 } from "lucide-react";
-import { getControllerSession, loadControllerState } from "@/lib/api";
+import { getControllerSession, loadControllerState, sessionHasPermission } from "@/lib/api";
 import { AuthPanel } from "./auth-panel";
 import { WorkflowForms } from "./workflow-forms";
 
@@ -48,10 +48,15 @@ export default async function Home() {
   const gpuSystems = endpoints.filter((endpoint) => endpoint.labels.platform === "nvidia").length;
   const localSetupEnabled = process.env.LOCAL_SETUP_ENABLED === "true";
   const testFixturesEnabled = process.env.TEST_FIXTURES_ENABLED === "true";
-  const canManageTrust =
-    !session || session.roles.some((role) => role === "tenant_admin" || role === "operator");
-  const canUseAgent = canManageTrust;
-  const canCreateDashboards = canManageTrust;
+  const canWriteEndpoints = sessionHasPermission(session, "endpoint:write");
+  const canQueueDiscovery = sessionHasPermission(session, "discovery:write");
+  const canWriteCredentials = sessionHasPermission(session, "credential:write");
+  const canManageTrust = sessionHasPermission(session, "trust:write");
+  const canUseInsecureTrust = sessionHasPermission(session, "trust:insecure");
+  const canUseAgent = sessionHasPermission(session, "agent:plan:create");
+  const canCreateDashboards = sessionHasPermission(session, "dashboard:write");
+  const canCreateFirmwarePlans = sessionHasPermission(session, "firmware:plan:create");
+  const canRunRedfishOperations = sessionHasPermission(session, "redfish:write");
 
   return (
     <main className="shell">
@@ -109,15 +114,19 @@ export default async function Home() {
             <span className="subtle">Inventory, discovery, credentials, firmware, and Redfish actions</span>
           </div>
           <div className="toolbar">
-            <a className="button" href="#csv-import" title="Import endpoints from CSV">
-              <FileUp size={17} /> CSV Import
-            </a>
+            {canWriteEndpoints ? (
+              <a className="button" href="#csv-import" title="Import endpoints from CSV">
+                <FileUp size={17} /> CSV Import
+              </a>
+            ) : null}
             <a className="button" href="/" title="Refresh dashboard data">
               <RefreshCcw size={17} /> Refresh
             </a>
-            <a className="button primary" href="#subnet-discovery" title="Create a discovery job">
-              <PlayCircle size={17} /> Discover
-            </a>
+            {canQueueDiscovery ? (
+              <a className="button primary" href="#subnet-discovery" title="Create a discovery job">
+                <PlayCircle size={17} /> Discover
+              </a>
+            ) : null}
           </div>
         </header>
 
@@ -146,12 +155,16 @@ export default async function Home() {
               <div className="panel-header">
                 <h2>Endpoints</h2>
                 <div className="toolbar">
-                  <a className="button" href="#redfish-operation" title="Run a bulk Redfish operation">
-                    <Boxes size={16} /> Bulk Action
-                  </a>
-                  <a className="button" href="#firmware-plan" title="Draft firmware plan">
-                    <Upload size={16} /> Firmware
-                  </a>
+                  {canRunRedfishOperations ? (
+                    <a className="button" href="#redfish-operation" title="Run a bulk Redfish operation">
+                      <Boxes size={16} /> Bulk Action
+                    </a>
+                  ) : null}
+                  {canCreateFirmwarePlans ? (
+                    <a className="button" href="#firmware-plan" title="Draft firmware plan">
+                      <Upload size={16} /> Firmware
+                    </a>
+                  ) : null}
                 </div>
               </div>
               <div className="table-wrap">
@@ -669,9 +682,15 @@ export default async function Home() {
             groups={groups}
             endpoints={endpoints}
             testFixturesEnabled={testFixturesEnabled}
+            canWriteEndpoints={canWriteEndpoints}
+            canQueueDiscovery={canQueueDiscovery}
+            canWriteCredentials={canWriteCredentials}
             canUseAgent={canUseAgent}
             canManageTrust={canManageTrust}
+            canUseInsecureTrust={canUseInsecureTrust}
             canCreateDashboards={canCreateDashboards}
+            canCreateFirmwarePlans={canCreateFirmwarePlans}
+            canRunRedfishOperations={canRunRedfishOperations}
           />
         </div>
       </section>

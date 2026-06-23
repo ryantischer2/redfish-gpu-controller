@@ -24,6 +24,7 @@ class AccessTokenRead(BaseModel):
     tenant_id: uuid.UUID
     user_id: uuid.UUID
     roles: list[str]
+    permissions: list[str]
 
 
 class UserPasswordSet(BaseModel):
