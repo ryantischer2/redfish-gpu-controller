@@ -93,13 +93,16 @@ ingress:
 networkPolicy:
   enabled: false
   ingress:
-    # Empty CIDR lists keep the chart broadly reachable when policies are first enabled.
-    # Set these to cluster/load-balancer/client CIDRs for stricter production installs.
+    # Set explicit CIDRs for production, or set allowAll* to true when a load balancer,
+    # ingress controller, or port-forward path cannot be represented as stable CIDRs.
+    allowAllFrontend: false
+    allowAllApi: false
     frontendCidrs: []
     apiCidrs: []
   egress:
     # Redfish BMCs are environment-specific. Add management-network CIDRs before
-    # enabling policies in production if endpoints live outside the cluster.
+    # enabling policies in production, or set allowAllRedfish=true as an explicit override.
+    allowAllRedfish: false
     redfishCidrs: []
     redfishPorts:
       - 443

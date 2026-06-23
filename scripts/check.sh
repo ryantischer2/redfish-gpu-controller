@@ -56,6 +56,9 @@ if command -v helm >/dev/null 2>&1; then
     --set secrets.platformAdminToken=strong-platform-admin-token \
     --set secrets.databasePassword=strong-db-password \
     --set secrets.redisPassword=strong-redis-password \
+    --set networkPolicy.enabled=true \
+    --set networkPolicy.ingress.allowAllFrontend=true \
+    --set networkPolicy.egress.allowAllRedfish=true \
     --set database.internal.enabled=false \
     --set database.external.timescaleEnabled=true \
     >/tmp/redfish-controller-bad-external.yaml 2>/tmp/redfish-controller-bad-external.err; then
@@ -65,6 +68,7 @@ if command -v helm >/dev/null 2>&1; then
   rg -n "production external database requires database.external.host" /tmp/redfish-controller-bad-external.err >/dev/null
   rg -n "kind: NetworkPolicy" /tmp/redfish-controller-netpol.yaml >/dev/null
   rg -n "name: .*redfish-controller-api" /tmp/redfish-controller-netpol.yaml >/dev/null
+  rg -n "name: .*redfish-controller-migration" /tmp/redfish-controller-netpol.yaml >/dev/null
   rg -n "component: migration" /tmp/redfish-controller-netpol.yaml >/dev/null
   rg -n "port: 5432" /tmp/redfish-controller-netpol.yaml >/dev/null
   rg -n "port: 8080" /tmp/redfish-controller-netpol.yaml >/dev/null

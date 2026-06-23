@@ -16,6 +16,7 @@ spec:
   policyTypes:
     - Ingress
     - Egress
+  {{- if or .Values.networkPolicy.ingress.allowAllFrontend .Values.networkPolicy.ingress.frontendCidrs }}
   ingress:
     - ports:
         - protocol: TCP
@@ -27,6 +28,9 @@ spec:
             cidr: {{ . | quote }}
         {{- end }}
       {{- end }}
+  {{- else }}
+  ingress: []
+  {{- end }}
   egress:
     - to:
         - podSelector:
@@ -68,6 +72,11 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
+    {{- if .Values.networkPolicy.ingress.allowAllApi }}
+    - ports:
+        - protocol: TCP
+          port: 8000
+    {{- end }}
     {{- if .Values.networkPolicy.ingress.apiCidrs }}
     - from:
         {{- range .Values.networkPolicy.ingress.apiCidrs }}
@@ -131,6 +140,16 @@ spec:
             cidr: {{ . | quote }}
       ports:
         {{- range $.Values.networkPolicy.egress.redfishPorts }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+    {{- end }}
+    {{- if .Values.networkPolicy.egress.allowAllRedfish }}
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+      ports:
+        {{- range .Values.networkPolicy.egress.redfishPorts }}
         - protocol: TCP
           port: {{ . }}
         {{- end }}
@@ -214,6 +233,16 @@ spec:
           port: {{ . }}
         {{- end }}
     {{- end }}
+    {{- if .Values.networkPolicy.egress.allowAllRedfish }}
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+      ports:
+        {{- range .Values.networkPolicy.egress.redfishPorts }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+    {{- end }}
     - to:
         - namespaceSelector: {}
       ports:
@@ -254,6 +283,47 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $.Values.networkPolicy.egress.redisPort }}
+    {{- end }}
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-migration
+  labels:
+    {{- include "redfish-controller.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migration
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $release }}
+      app.kubernetes.io/component: migration
+  policyTypes:
+    - Egress
+  egress:
+    {{- if .Values.database.internal.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $release }}
+              app.kubernetes.io/component: timescaledb
+      ports:
+        - protocol: TCP
+          port: 5432
+    {{- end }}
+    {{- range .Values.networkPolicy.egress.databaseCidrs }}
+    - to:
+        - ipBlock:
+            cidr: {{ . | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.networkPolicy.egress.databasePort }}
     {{- end }}
     - to:
         - namespaceSelector: {}

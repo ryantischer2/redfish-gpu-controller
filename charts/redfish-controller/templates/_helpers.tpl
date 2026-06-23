@@ -164,6 +164,15 @@ redis://{{ include "redfish-controller.fullname" . }}-redis:6379/0
 {{- if not .Values.secrets.platformAdminToken -}}
 {{- fail "production requires secrets.platformAdminToken" -}}
 {{- end -}}
+{{- if not .Values.networkPolicy.enabled -}}
+{{- fail "production requires networkPolicy.enabled=true" -}}
+{{- end -}}
+{{- if and (not .Values.networkPolicy.ingress.allowAllFrontend) (not .Values.networkPolicy.ingress.frontendCidrs) -}}
+{{- fail "production NetworkPolicy requires networkPolicy.ingress.frontendCidrs or networkPolicy.ingress.allowAllFrontend=true" -}}
+{{- end -}}
+{{- if and (not .Values.networkPolicy.egress.allowAllRedfish) (not .Values.networkPolicy.egress.redfishCidrs) -}}
+{{- fail "production NetworkPolicy requires networkPolicy.egress.redfishCidrs or networkPolicy.egress.allowAllRedfish=true" -}}
+{{- end -}}
 {{- if and (not .Values.database.internal.enabled) (not .Values.database.external.timescaleEnabled) -}}
 {{- fail "external production database requires database.external.timescaleEnabled=true because migrations use TimescaleDB hypertables" -}}
 {{- end -}}
@@ -181,6 +190,12 @@ redis://{{ include "redfish-controller.fullname" . }}-redis:6379/0
 {{- end -}}
 {{- if and (not .Values.redis.internal.enabled) (not .Values.redis.external.url) -}}
 {{- fail "production external Redis requires redis.external.url" -}}
+{{- end -}}
+{{- if and (not .Values.database.internal.enabled) (not .Values.networkPolicy.egress.databaseCidrs) -}}
+{{- fail "production external database requires networkPolicy.egress.databaseCidrs" -}}
+{{- end -}}
+{{- if and (not .Values.redis.internal.enabled) (not .Values.networkPolicy.egress.redisCidrs) -}}
+{{- fail "production external Redis requires networkPolicy.egress.redisCidrs" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
