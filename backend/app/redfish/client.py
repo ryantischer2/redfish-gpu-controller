@@ -57,7 +57,7 @@ class DeterministicRedfishClient:
         async with httpx.AsyncClient(
             timeout=self.timeout_seconds,
             verify=self.verify_tls,
-            follow_redirects=True,
+            follow_redirects=method in READ_ONLY_METHODS,
             auth=self.auth,
         ) as client:
             response = await client.request(method, f"{self.base_url}{uri}", json=json_body, headers=headers)

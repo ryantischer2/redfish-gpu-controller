@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.session import get_session
-from app.models import TenantMembership, User
+from app.models import Tenant, TenantMembership, User
+from app.models.domain import TenantStatus
 
 
 ROLE_PERMISSIONS: dict[str, set[str]] = {
@@ -193,6 +194,9 @@ async def auth_context_dep(
     user = await session.get(User, actor_user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="authenticated user is inactive or missing")
+    tenant = await session.get(Tenant, tenant_id)
+    if tenant is None or tenant.status != TenantStatus.active:
+        raise HTTPException(status_code=403, detail="tenant is not active")
     membership = await session.scalar(
         select(TenantMembership).where(
             TenantMembership.tenant_id == tenant_id,

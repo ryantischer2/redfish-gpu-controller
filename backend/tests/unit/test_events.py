@@ -17,7 +17,8 @@ from app.api.routes.events import (
     router as events_router,
 )
 from app.core.config import get_settings
-from app.models import Endpoint, EventLog, TenantMembership, User
+from app.models import Endpoint, EventLog, Tenant, TenantMembership, User
+from app.models.domain import TenantStatus
 
 
 def test_event_response_summarizes_payload_without_dumping_raw_json() -> None:
@@ -170,6 +171,7 @@ def test_event_websocket_requires_events_read_and_sends_snapshot(monkeypatch) ->
         roles=["viewer"],
         group_permissions={},
     )
+    tenant = Tenant(id=tenant_id, name="Production", slug="prod", status=TenantStatus.active)
     event = EventLog(
         id=uuid.uuid4(),
         tenant_id=tenant_id,
@@ -183,6 +185,8 @@ def test_event_websocket_requires_events_read_and_sends_snapshot(monkeypatch) ->
         async def get(self, model, key):
             if model is User and key == user.id:
                 return user
+            if model is Tenant and key == tenant_id:
+                return tenant
             return None
 
         async def scalar(self, _query):
@@ -232,11 +236,14 @@ def test_event_websocket_rejects_wrong_tenant_token(monkeypatch) -> None:
         roles=["viewer"],
         group_permissions={},
     )
+    token_tenant = Tenant(id=token_tenant_id, name="Token Tenant", slug="token", status=TenantStatus.active)
 
     class FakeSession:
         async def get(self, model, key):
             if model is User and key == user.id:
                 return user
+            if model is Tenant and key == token_tenant_id:
+                return token_tenant
             return None
 
         async def scalar(self, _query):

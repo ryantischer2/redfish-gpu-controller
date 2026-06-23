@@ -17,13 +17,25 @@ from app.schemas.auth import LoginRequest
 
 
 class FakeAuthSession:
-    def __init__(self, user: User | None, membership: TenantMembership | None) -> None:
+    def __init__(
+        self,
+        user: User | None,
+        membership: TenantMembership | None,
+        tenant: Tenant | None = None,
+    ) -> None:
         self.user = user
         self.membership = membership
+        self.tenant = tenant or (
+            Tenant(id=membership.tenant_id, name="Production", slug="prod", status=TenantStatus.active)
+            if membership is not None
+            else None
+        )
 
     async def get(self, model, key):
         if model is User and self.user and self.user.id == key:
             return self.user
+        if model is Tenant and self.tenant and self.tenant.id == key:
+            return self.tenant
         return None
 
     async def scalar(self, statement):
@@ -246,6 +258,41 @@ def test_auth_context_parses_endpoint_group_scope() -> None:
     )
 
     assert context.endpoint_group_ids == frozenset({group_id})
+
+
+def test_auth_context_rejects_suspended_tenant_for_existing_token() -> None:
+    tenant_id = uuid.uuid4()
+    user = User(
+        id=uuid.uuid4(),
+        email="operator@example.com",
+        display_name="Operator",
+        is_active=True,
+        is_platform_admin=False,
+    )
+    membership = TenantMembership(
+        tenant_id=tenant_id,
+        user_id=user.id,
+        roles=["operator"],
+        group_permissions={},
+    )
+    suspended_tenant = Tenant(
+        id=tenant_id,
+        name="Suspended",
+        slug="suspended",
+        status=TenantStatus.suspended,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            auth_context_dep(
+                tenant_id=tenant_id,
+                actor_user_id=user.id,
+                session=FakeAuthSession(user, membership, suspended_tenant),
+            )
+        )
+
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "tenant is not active"
 
 
 def test_tenant_admin_membership_ignores_endpoint_group_scope() -> None:
