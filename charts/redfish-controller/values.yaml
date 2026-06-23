@@ -60,6 +60,26 @@ ingress:
     enabled: false
     secretName: redfish-controller-tls
 
+networkPolicy:
+  enabled: false
+  ingress:
+    # Empty CIDR lists keep the chart broadly reachable when policies are first enabled.
+    # Set these to cluster/load-balancer/client CIDRs for stricter production installs.
+    frontendCidrs: []
+    apiCidrs: []
+  egress:
+    # Redfish BMCs are environment-specific. Add management-network CIDRs before
+    # enabling policies in production if endpoints live outside the cluster.
+    redfishCidrs: []
+    redfishPorts:
+      - 443
+      - 80
+      - 8443
+    databaseCidrs: []
+    databasePort: 5432
+    redisCidrs: []
+    redisPort: 6379
+
 secrets:
   jwtSecret: change-me
   credentialMasterKey: change-me-with-32-plus-random-chars
