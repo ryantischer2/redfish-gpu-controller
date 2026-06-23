@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import false, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.planner import plan_user_message
@@ -14,11 +14,19 @@ from app.agent.tool_schemas import (
     CreateDashboardDraftRequest,
     CreateFirmwareUpdatePlanRequest,
 )
-from app.api.deps import actor_user_id_dep, require_permission, session_dep, tenant_id_dep
+from app.api.deps import AuthContext, actor_user_id_dep, auth_context_dep, require_permission, session_dep, tenant_id_dep
 from app.core.config import get_settings
-from app.models import AgentPlan, DashboardDefinition, FirmwareArtifact, FirmwareUpdatePlan
+from app.models import (
+    AgentPlan,
+    DashboardDefinition,
+    EndpointGroupMembership,
+    FirmwareArtifact,
+    FirmwareUpdatePlan,
+    FirmwareUpdatePlanItem,
+)
 from app.services.audit import record_audit
 from app.services.dashboard_service import DashboardValidationError, create_dashboard_draft
+from app.services.endpoint_scope import apply_endpoint_group_scope
 from app.services.firmware_planner import create_firmware_plan
 
 router = APIRouter()
@@ -150,6 +158,7 @@ async def list_agent_plans(
 async def create_firmware_update_plan(
     payload: CreateFirmwareUpdatePlanRequest,
     _permission: None = Depends(require_permission("firmware:plan:create")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
@@ -160,6 +169,7 @@ async def create_firmware_update_plan(
             tenant_id=tenant_id,
             requested_by_user_id=actor_user_id,
             request=payload,
+            endpoint_group_ids=auth_context.endpoint_group_ids,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -181,10 +191,12 @@ async def create_firmware_update_plan(
 @router.get("/firmware/artifacts", response_model=list[FirmwareArtifactRead])
 async def list_firmware_artifacts(
     _permission: None = Depends(require_permission("firmware:artifact:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[FirmwareArtifactRead]:
+    _require_unscoped_firmware_artifact_access(auth_context)
     result = await session.scalars(
         select(FirmwareArtifact)
         .where(FirmwareArtifact.tenant_id == tenant_id)
@@ -198,10 +210,12 @@ async def list_firmware_artifacts(
 async def create_firmware_artifact(
     payload: FirmwareArtifactCreate,
     _permission: None = Depends(require_permission("firmware:artifact:write")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> FirmwareArtifactRead:
+    _require_unscoped_firmware_artifact_access(auth_context)
     artifact = FirmwareArtifact(tenant_id=tenant_id, **payload.model_dump())
     session.add(artifact)
     await session.flush()
@@ -223,13 +237,16 @@ async def create_firmware_artifact(
 @router.get("/firmware/plans", response_model=list[FirmwarePlanRead])
 async def list_firmware_update_plans(
     _permission: None = Depends(require_permission("firmware:plan:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[FirmwarePlanRead]:
     result = await session.scalars(
-        select(FirmwareUpdatePlan)
-        .where(FirmwareUpdatePlan.tenant_id == tenant_id)
+        _firmware_plan_list_query(
+            tenant_id=tenant_id,
+            endpoint_group_ids=auth_context.endpoint_group_ids,
+        )
         .order_by(FirmwareUpdatePlan.updated_at.desc())
         .limit(limit)
     )
@@ -301,6 +318,48 @@ def _plan_response(plan: FirmwareUpdatePlan) -> FirmwarePlanRead:
         risk_summary=plan.risk_summary,
         updated_at=plan.updated_at,
     )
+
+
+def _firmware_plan_list_query(
+    *,
+    tenant_id: uuid.UUID,
+    endpoint_group_ids: frozenset[uuid.UUID] | None,
+):
+    statement = select(FirmwareUpdatePlan).where(FirmwareUpdatePlan.tenant_id == tenant_id)
+    if endpoint_group_ids is None:
+        return statement
+    if not endpoint_group_ids:
+        return statement.where(false())
+    item_scope = select(FirmwareUpdatePlanItem.plan_id).where(
+        FirmwareUpdatePlanItem.tenant_id == tenant_id,
+        FirmwareUpdatePlanItem.plan_id == FirmwareUpdatePlan.id,
+    )
+    item_scope = apply_endpoint_group_scope(
+        item_scope,
+        tenant_id=tenant_id,
+        endpoint_id_column=FirmwareUpdatePlanItem.endpoint_id,
+        endpoint_group_ids=endpoint_group_ids,
+    )
+    out_of_scope_items = select(FirmwareUpdatePlanItem.plan_id).where(
+        FirmwareUpdatePlanItem.tenant_id == tenant_id,
+        FirmwareUpdatePlanItem.plan_id == FirmwareUpdatePlan.id,
+        ~select(EndpointGroupMembership.endpoint_id)
+        .where(
+            EndpointGroupMembership.tenant_id == tenant_id,
+            EndpointGroupMembership.endpoint_id == FirmwareUpdatePlanItem.endpoint_id,
+            EndpointGroupMembership.group_id.in_(endpoint_group_ids),
+        )
+        .exists(),
+    )
+    return statement.where(item_scope.exists(), ~out_of_scope_items.exists())
+
+
+def _require_unscoped_firmware_artifact_access(auth_context: AuthContext) -> None:
+    if auth_context.endpoint_group_ids is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="group-scoped membership cannot access tenant-level firmware artifacts",
+        )
 
 
 def _dashboard_response(dashboard: DashboardDefinition) -> DashboardDraftRead:

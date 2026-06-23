@@ -3,15 +3,20 @@ from datetime import UTC, datetime
 
 import pytest
 from fastapi import FastAPI
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy.dialects import postgresql
 
+from app.api.deps import AuthContext
 from app.api.deps import session_dep
 from app.api.routes.agent import (
     FirmwareArtifactCreate,
     _artifact_audit_payload,
     _artifact_response,
     _dashboard_response,
+    _firmware_plan_list_query,
     _plan_response,
+    _require_unscoped_firmware_artifact_access,
     router as agent_router,
 )
 from app.core.config import get_settings
@@ -137,6 +142,59 @@ def test_firmware_plan_response_includes_read_model_fields() -> None:
     assert response.target_device_ids == ["endpoint-1", "endpoint-2"]
     assert response.risk_summary["severity"] == "warning"
     assert response.updated_at == plan.updated_at
+
+
+def test_firmware_plan_list_query_applies_endpoint_group_scope() -> None:
+    tenant_id = uuid.uuid4()
+    group_id = uuid.uuid4()
+
+    statement = _firmware_plan_list_query(
+        tenant_id=tenant_id,
+        endpoint_group_ids=frozenset({group_id}),
+    )
+    rendered = str(
+        statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "EXISTS" in rendered
+    assert "firmware_update_plan_items" in rendered
+    assert "endpoint_group_memberships" in rendered
+    assert "NOT (EXISTS" in rendered
+    assert str(group_id) in rendered
+
+
+def test_empty_endpoint_group_scope_lists_no_firmware_plans() -> None:
+    tenant_id = uuid.uuid4()
+
+    statement = _firmware_plan_list_query(
+        tenant_id=tenant_id,
+        endpoint_group_ids=frozenset(),
+    )
+    rendered = str(
+        statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "false" in rendered.lower()
+
+
+def test_group_scoped_membership_cannot_access_tenant_firmware_artifacts() -> None:
+    with pytest.raises(HTTPException) as exc:
+        _require_unscoped_firmware_artifact_access(
+            AuthContext(
+                tenant_id=uuid.uuid4(),
+                actor_user_id=uuid.uuid4(),
+                permissions=frozenset({"firmware:artifact:write"}),
+                endpoint_group_ids=frozenset({uuid.uuid4()}),
+            )
+        )
+
+    assert exc.value.status_code == 403
 
 
 def test_firmware_artifact_response_includes_source_metadata() -> None:

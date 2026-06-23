@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
+    AuthContext,
     _decode_bearer_claims,
     auth_context_dep,
     has_permission,
@@ -19,6 +20,7 @@ from app.api.deps import (
 from app.core.config import get_settings
 from app.models import Endpoint, EventLog, Tenant
 from app.services.audit import record_audit
+from app.services.endpoint_scope import apply_endpoint_group_scope
 
 router = APIRouter()
 
@@ -82,13 +84,16 @@ async def receive_redfish_event(
 @router.get("/events", response_model=list[EventLogRead])
 async def list_events(
     _permission: None = Depends(require_permission("events:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=50, ge=1, le=500),
 ) -> list[EventLogRead]:
     result = await session.scalars(
-        select(EventLog)
-        .where(EventLog.tenant_id == tenant_id)
+        _event_list_query(
+            tenant_id=tenant_id,
+            endpoint_group_ids=auth_context.endpoint_group_ids,
+        )
         .order_by(EventLog.created_at.desc(), EventLog.id.desc())
         .limit(limit)
     )
@@ -101,7 +106,8 @@ async def websocket_updates(
     tenant_id: uuid.UUID,
     session: AsyncSession = Depends(session_dep),
 ) -> None:
-    if not await _authorize_event_websocket(websocket, tenant_id, session):
+    auth_context = await _authorize_event_websocket(websocket, tenant_id, session)
+    if auth_context is None:
         return
     await websocket.accept()
     await websocket.send_json({"type": "connection.ready", "tenant_id": str(tenant_id)})
@@ -110,7 +116,12 @@ async def websocket_updates(
             "type": "events.snapshot",
             "events": [
                 item.model_dump(mode="json")
-                for item in await _recent_event_responses(session, tenant_id, limit=25)
+                for item in await _recent_event_responses(
+                    session,
+                    tenant_id,
+                    endpoint_group_ids=auth_context.endpoint_group_ids,
+                    limit=25,
+                )
             ],
         }
     )
@@ -127,16 +138,16 @@ async def _authorize_event_websocket(
     websocket: WebSocket,
     tenant_id: uuid.UUID,
     session: AsyncSession,
-) -> bool:
+) -> AuthContext | None:
     token = websocket.query_params.get("token")
     if not token:
         await websocket.close(code=1008)
-        return False
+        return None
     try:
         token_tenant_id, actor_user_id = _websocket_claim_ids(token)
         if token_tenant_id != tenant_id:
             await websocket.close(code=1008)
-            return False
+            return None
         context = await auth_context_dep(
             authorization=f"Bearer {token}",
             tenant_id=tenant_id,
@@ -145,26 +156,42 @@ async def _authorize_event_websocket(
         )
     except HTTPException:
         await websocket.close(code=1008)
-        return False
+        return None
     if context.tenant_id != tenant_id or not has_permission(context.permissions, "events:read"):
         await websocket.close(code=1008)
-        return False
-    return True
+        return None
+    return context
 
 
 async def _recent_event_responses(
     session: AsyncSession,
     tenant_id: uuid.UUID,
     *,
+    endpoint_group_ids: frozenset[uuid.UUID] | None,
     limit: int,
 ) -> list[EventLogRead]:
     result = await session.scalars(
-        select(EventLog)
-        .where(EventLog.tenant_id == tenant_id)
+        _event_list_query(
+            tenant_id=tenant_id,
+            endpoint_group_ids=endpoint_group_ids,
+        )
         .order_by(EventLog.created_at.desc(), EventLog.id.desc())
         .limit(limit)
     )
     return [_event_response(event) for event in result]
+
+
+def _event_list_query(
+    *,
+    tenant_id: uuid.UUID,
+    endpoint_group_ids: frozenset[uuid.UUID] | None,
+):
+    return apply_endpoint_group_scope(
+        select(EventLog).where(EventLog.tenant_id == tenant_id),
+        tenant_id=tenant_id,
+        endpoint_id_column=EventLog.endpoint_id,
+        endpoint_group_ids=endpoint_group_ids,
+    )
 
 
 def _websocket_claim_ids(token: str) -> tuple[uuid.UUID, uuid.UUID]:

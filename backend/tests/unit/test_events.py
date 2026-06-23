@@ -5,10 +5,17 @@ from datetime import UTC, datetime, timedelta
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from jose import jwt
+from sqlalchemy.dialects import postgresql
 from starlette.websockets import WebSocketDisconnect
 
 from app.api.deps import session_dep
-from app.api.routes.events import _event_endpoint_id, _event_response, _redfish_event_payload, router as events_router
+from app.api.routes.events import (
+    _event_endpoint_id,
+    _event_list_query,
+    _event_response,
+    _redfish_event_payload,
+    router as events_router,
+)
 from app.core.config import get_settings
 from app.models import Endpoint, EventLog, TenantMembership, User
 
@@ -62,6 +69,27 @@ def test_wrapped_redfish_event_payload_uses_first_event_entry() -> None:
     assert event_payload["EventType"] == "StatusChange"
     assert event_payload["Message"] == "GPU tray overheated"
     assert event_payload["EndpointId"] == str(endpoint_id)
+
+
+def test_event_list_query_scopes_endpoint_bound_events_and_hides_unassigned_events() -> None:
+    tenant_id = uuid.uuid4()
+    group_id = uuid.uuid4()
+
+    statement = _event_list_query(
+        tenant_id=tenant_id,
+        endpoint_group_ids=frozenset({group_id}),
+    )
+    rendered = str(
+        statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "event_logs.endpoint_id IS NULL" not in rendered
+    assert "EXISTS" in rendered
+    assert "endpoint_group_memberships" in rendered
+    assert str(group_id) in rendered
 
 
 def test_event_endpoint_id_requires_same_tenant_endpoint() -> None:

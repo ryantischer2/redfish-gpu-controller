@@ -1,11 +1,11 @@
 import uuid
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.tool_schemas import CreateFirmwareUpdatePlanRequest
-from app.models import Endpoint, FirmwareArtifact, FirmwareUpdatePlan, FirmwareUpdatePlanItem
+from app.models import FirmwareArtifact, FirmwareUpdatePlan, FirmwareUpdatePlanItem
 from app.models.domain import FirmwarePlanStatus, PlanItemEligibility
+from app.services.endpoint_scope import visible_endpoint_ids
 from app.services.policy_engine import evaluate_firmware_plan_policy
 
 
@@ -15,13 +15,17 @@ async def create_firmware_plan(
     tenant_id: uuid.UUID,
     requested_by_user_id: uuid.UUID | None,
     request: CreateFirmwareUpdatePlanRequest,
+    endpoint_group_ids: frozenset[uuid.UUID] | None = None,
 ) -> FirmwareUpdatePlan:
     target_ids = [uuid.UUID(device_id) for device_id in request.target_device_ids]
-    endpoints = await session.scalars(
-        select(Endpoint.id).where(Endpoint.tenant_id == tenant_id, Endpoint.id.in_(target_ids))
+    visible_target_ids = await visible_endpoint_ids(
+        session,
+        tenant_id=tenant_id,
+        endpoint_ids=target_ids,
+        endpoint_group_ids=endpoint_group_ids,
     )
-    if set(endpoints) != set(target_ids):
-        raise ValueError("one or more firmware plan targets are not in this tenant")
+    if visible_target_ids != set(target_ids):
+        raise ValueError("one or more firmware plan targets are not visible in this tenant scope")
 
     if not _looks_like_uuid(request.firmware_image_id):
         raise ValueError("firmware image id must be an artifact UUID")
