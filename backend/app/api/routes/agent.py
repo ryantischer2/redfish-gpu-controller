@@ -1,7 +1,8 @@
 import uuid
+from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +16,7 @@ from app.agent.tool_schemas import (
 )
 from app.api.deps import actor_user_id_dep, require_permission, session_dep, tenant_id_dep
 from app.core.config import get_settings
-from app.models import DashboardDefinition, FirmwareArtifact, FirmwareUpdatePlan
+from app.models import AgentPlan, DashboardDefinition, FirmwareArtifact, FirmwareUpdatePlan
 from app.services.audit import record_audit
 from app.services.dashboard_service import DashboardValidationError, create_dashboard_draft
 from app.services.firmware_planner import create_firmware_plan
@@ -31,32 +32,80 @@ class FirmwareArtifactCreate(BaseModel):
     compatibility: dict = Field(default_factory=dict)
 
 
+class AgentPlanRead(BaseModel):
+    id: uuid.UUID
+    actor_user_id: uuid.UUID | None
+    message: str
+    intent: str
+    safe_to_execute: bool
+    requires_approval: bool
+    response: str
+    tool_calls: list[dict]
+    policy: dict | None = None
+    created_at: datetime
+
+
 @router.post("/agent/plan", response_model=AgentPlanResponse)
 async def create_agent_plan(
     payload: AgentMessageRequest,
-    _permission: None = Depends(require_permission("capability:read")),
+    _permission: None = Depends(require_permission("agent:plan:create")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
 ) -> AgentPlanResponse:
     if not get_settings().agent_enabled:
         raise HTTPException(status_code=403, detail="agent is disabled")
+    _reject_agent_context_mismatch(payload, tenant_id, actor_user_id)
     response = plan_user_message(payload.message)
+    plan = AgentPlan(
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        message=payload.message,
+        intent=response.intent,
+        safe_to_execute=response.safe_to_execute,
+        requires_approval=response.requires_approval,
+        response=response.response,
+        tool_calls=[tool.model_dump(mode="json") for tool in response.tool_calls],
+        policy=response.policy.model_dump(mode="json") if response.policy else None,
+    )
+    session.add(plan)
+    await session.flush()
     await record_audit(
         session,
         tenant_id=tenant_id,
         actor_user_id=actor_user_id,
         action="agent.plan.create",
         resource_type="agent_plan",
-        resource_id=response.intent,
+        resource_id=str(plan.id),
         after={
-            "message": payload.message,
+            "message_length": len(payload.message),
             "intent": response.intent,
-            "tool_calls": [tool.model_dump(mode="json") for tool in response.tool_calls],
+            "safe_to_execute": response.safe_to_execute,
+            "requires_approval": response.requires_approval,
+            "tool_names": [tool.tool_name for tool in response.tool_calls],
+            "policy": response.policy.model_dump(mode="json") if response.policy else None,
         },
     )
     await session.commit()
     return response
+
+
+@router.get("/agent/plans", response_model=list[AgentPlanRead])
+async def list_agent_plans(
+    _permission: None = Depends(require_permission("agent:plan:read")),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    session: AsyncSession = Depends(session_dep),
+    limit: int = Query(default=25, ge=1, le=100),
+) -> list[AgentPlanRead]:
+    if not get_settings().agent_enabled:
+        raise HTTPException(status_code=403, detail="agent is disabled")
+    result = await session.scalars(
+        select(AgentPlan)
+        .where(AgentPlan.tenant_id == tenant_id)
+        .order_by(AgentPlan.created_at.desc(), AgentPlan.id.desc())
+        .limit(limit)
+    )
+    return [_agent_plan_response(plan) for plan in result]
 
 
 @router.post("/firmware/plans")
@@ -238,3 +287,29 @@ def _artifact_response(artifact: FirmwareArtifact) -> dict:
         "compatibility": artifact.compatibility,
         "updated_at": artifact.updated_at,
     }
+
+
+def _agent_plan_response(plan: AgentPlan) -> AgentPlanRead:
+    return AgentPlanRead(
+        id=plan.id,
+        actor_user_id=plan.actor_user_id,
+        message=plan.message,
+        intent=plan.intent,
+        safe_to_execute=plan.safe_to_execute,
+        requires_approval=plan.requires_approval,
+        response=plan.response,
+        tool_calls=plan.tool_calls,
+        policy=plan.policy,
+        created_at=plan.created_at,
+    )
+
+
+def _reject_agent_context_mismatch(
+    payload: AgentMessageRequest,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+) -> None:
+    if payload.tenant_id and payload.tenant_id != str(tenant_id):
+        raise HTTPException(status_code=403, detail="request tenant_id does not match authenticated tenant")
+    if payload.user_id and payload.user_id != (str(actor_user_id) if actor_user_id else None):
+        raise HTTPException(status_code=403, detail="request user_id does not match authenticated user")

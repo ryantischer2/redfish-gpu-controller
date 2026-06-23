@@ -229,6 +229,17 @@ def test_firmware_plan_read_permission_does_not_grant_create() -> None:
     assert "firmware:artifact:write" in operator_permissions
 
 
+def test_agent_plan_permissions_are_not_capability_read() -> None:
+    viewer_permissions = _permissions_for_roles(["viewer"])
+    operator_permissions = _permissions_for_roles(["operator"])
+
+    assert "capability:read" in viewer_permissions
+    assert "agent:plan:read" not in viewer_permissions
+    assert "agent:plan:create" not in viewer_permissions
+    assert "agent:plan:read" in operator_permissions
+    assert "agent:plan:create" in operator_permissions
+
+
 def test_dev_header_mode_does_not_wildcard_real_bearer_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENVIRONMENT", "development")
     monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")

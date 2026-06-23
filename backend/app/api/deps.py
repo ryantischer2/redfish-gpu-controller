@@ -16,6 +16,8 @@ from app.models import TenantMembership, User
 ROLE_PERMISSIONS: dict[str, set[str]] = {
     "tenant_admin": {"*"},
     "operator": {
+        "agent:plan:create",
+        "agent:plan:read",
         "audit:read",
         "capability:read",
         "credential:read",

@@ -1,5 +1,6 @@
 from app.models.domain import (
     AuditLog,
+    AgentPlan,
     Credential,
     Endpoint,
     EndpointGroup,
@@ -27,6 +28,7 @@ from app.models.domain import (
 
 __all__ = [
     "AuditLog",
+    "AgentPlan",
     "Credential",
     "Endpoint",
     "EndpointGroup",

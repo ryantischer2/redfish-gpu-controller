@@ -27,7 +27,7 @@ export default async function Home() {
     endpoints,
     groups,
     jobs,
-    agentSession,
+    agentPlans,
     capabilitySnapshots,
     gpuInventory,
     firmwarePlans,
@@ -207,24 +207,37 @@ export default async function Home() {
               <div className="panel" id="agent-plan">
                 <div className="panel-header">
                   <h2>Agent Plan</h2>
-                  <span className="subtle">{agentSession.intent}</span>
+                  <span className="subtle">{agentPlans.length} recent</span>
                 </div>
                 <div className="list">
-                  <div className="list-row">
-                    <strong>{agentSession.prompt}</strong>
-                    <span className="subtle">{agentSession.response}</span>
-                    <div className="chips">
-                      {agentSession.toolCalls.map((tool) => (
-                        <span className="chip" key={tool}>
-                          {tool}
-                        </span>
-                      ))}
+                  {agentPlans.length === 0 ? (
+                    <div className="list-row">
+                      <strong>No agent plans yet</strong>
+                      <span className="subtle">Submit an agent request to create a constrained, policy-checked plan.</span>
                     </div>
-                  </div>
-                  <div className="list-row">
-                    <strong>Policy</strong>
-                    <span className="subtle">{agentSession.policy}</span>
-                  </div>
+                  ) : (
+                    agentPlans.slice(0, 4).map((plan) => (
+                      <div className="list-row" key={plan.id}>
+                        <div className="row-title">
+                          <strong>{plan.prompt}</strong>
+                          <span className="subtle">{new Date(plan.createdAt).toLocaleString()}</span>
+                        </div>
+                        <span className="subtle">{plan.response}</span>
+                        <div className="chips">
+                          <span className={plan.requiresApproval ? "chip warn-chip" : "chip"}>
+                            {plan.requiresApproval ? "approval required" : "advisory"}
+                          </span>
+                          <span className="chip">{plan.intent.replaceAll("_", " ")}</span>
+                          {plan.toolCalls.slice(0, 4).map((tool) => (
+                            <span className="chip" key={`${plan.id}-${tool}`}>
+                              {tool}
+                            </span>
+                          ))}
+                        </div>
+                        <span className="subtle">{plan.policy}</span>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
 

@@ -356,6 +356,11 @@ th {
   font-size: 12px;
 }
 
+.warn-chip {
+  background: #fff8e8;
+  color: #6f4a00;
+}
+
 .pill.warn {
   display: inline-flex;
   border: 1px solid #e3b45a;
@@ -381,6 +386,17 @@ th {
   padding: 10px 14px;
   display: grid;
   gap: 4px;
+}
+
+.row-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.row-title strong {
+  min-width: 0;
 }
 
 .job-progress {

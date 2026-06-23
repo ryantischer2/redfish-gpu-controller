@@ -410,6 +410,11 @@ def main() -> int:
         step("Creating protected agent plan and dashboard draft")
         agent_plan = app.post("/api/v1/agent/plan", {"message": "Find smoke test NVIDIA GPU systems"})
         assert_true(agent_plan.get("tool_calls"), f"agent plan missing tool calls: {agent_plan}")
+        agent_plans = app.get("/api/v1/agent/plans", params={"limit": 5})
+        assert_true(
+            any(plan.get("intent") == agent_plan.get("intent") for plan in agent_plans),
+            f"agent plan was not visible in live plan list: {agent_plans}",
+        )
         dashboard = app.post(
             "/api/v1/dashboards/drafts",
             {

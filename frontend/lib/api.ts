@@ -71,11 +71,15 @@ export type RedfishOperationPreview = {
 };
 
 export type AgentSession = {
+  id: string;
   prompt: string;
   response: string;
   intent: string;
   toolCalls: string[];
   policy: string;
+  createdAt: string;
+  safeToExecute: boolean;
+  requiresApproval: boolean;
 };
 
 export type CapabilitySnapshot = {
@@ -98,6 +102,24 @@ type ApiCapabilitySnapshot = {
   firmware_inventory_count: number;
   telemetry_metric_count: number;
   unknown_actions: { name?: string }[];
+};
+
+type ApiAgentPlan = {
+  id: string;
+  actor_user_id: string | null;
+  message: string;
+  intent: string;
+  safe_to_execute: boolean;
+  requires_approval: boolean;
+  response: string;
+  tool_calls: { tool_name?: string; risk?: string; arguments?: Record<string, unknown> }[];
+  policy: {
+    allowed?: boolean;
+    severity?: string;
+    reasons?: string[];
+    required_actions?: string[];
+  } | null;
+  created_at: string;
 };
 
 export type GpuInventory = {
@@ -446,24 +468,27 @@ export async function submitRedfishOperation(payload: {
 
 export async function loadControllerState() {
   const liveTenant = await hasLiveTenant();
-  const [endpointResponse, groups, jobs, auditLogs, dashboardDrafts, firmwarePlanResponse] = await Promise.all([
-    apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
-    apiGet<Group[]>("/api/v1/groups"),
-    apiGet<Job[]>("/api/v1/jobs"),
-    apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25"),
-    apiGet<ApiDashboardDefinition[]>("/api/v1/dashboards/drafts?limit=25"),
-    apiGet<ApiFirmwarePlan[]>("/api/v1/firmware/plans?limit=25")
-  ]);
+  const [endpointResponse, groups, jobs, auditLogs, dashboardDrafts, firmwarePlanResponse, agentPlanResponse] =
+    await Promise.all([
+      apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
+      apiGet<Group[]>("/api/v1/groups"),
+      apiGet<Job[]>("/api/v1/jobs"),
+      apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25"),
+      apiGet<ApiDashboardDefinition[]>("/api/v1/dashboards/drafts?limit=25"),
+      apiGet<ApiFirmwarePlan[]>("/api/v1/firmware/plans?limit=25"),
+      apiGet<ApiAgentPlan[]>("/api/v1/agent/plans?limit=10")
+    ]);
   const endpoints = Array.isArray(endpointResponse) ? endpointResponse : endpointResponse?.items;
   const liveCapabilitySnapshots = endpoints ? await loadCapabilitySnapshots(endpoints) : null;
   const liveGpuInventory = endpoints ? await loadGpuInventory(endpoints) : null;
   const liveFirmwarePlans = (firmwarePlanResponse ?? []).map(toFirmwarePlan);
+  const liveAgentPlans = (agentPlanResponse ?? []).map(toAgentSession);
 
   return {
     endpoints: endpoints ?? demoEndpoints,
     groups: groups ?? demoGroups,
     jobs: jobs ?? demoJobs,
-    agentSession: liveTenant ? liveAgentSession : demoAgentSession,
+    agentPlans: liveTenant ? liveAgentPlans : demoAgentPlans,
     capabilitySnapshots: liveTenant ? liveCapabilitySnapshots ?? [] : demoCapabilitySnapshots,
     gpuInventory: liveTenant ? liveGpuInventory ?? [] : demoGpuInventory,
     firmwarePlans: liveTenant ? liveFirmwarePlans : demoFirmwarePlans,
@@ -535,6 +560,30 @@ function toCapabilitySnapshot(snapshot: ApiCapabilitySnapshot, endpoint: Endpoin
   };
 }
 
+function toAgentSession(plan: ApiAgentPlan): AgentSession {
+  const policyDetails = [
+    plan.policy?.severity ? `severity ${plan.policy.severity}` : null,
+    ...(plan.policy?.reasons ?? []),
+    ...(plan.policy?.required_actions ?? [])
+  ].filter(Boolean);
+  return {
+    id: plan.id,
+    prompt: plan.message,
+    response: plan.response,
+    intent: plan.intent,
+    toolCalls: plan.tool_calls.map((tool) => tool.tool_name ?? "unknown_tool"),
+    policy:
+      policyDetails.length > 0
+        ? policyDetails.join(" · ")
+        : plan.requires_approval
+          ? "Approval required before execution"
+          : "Read-only or advisory plan",
+    createdAt: plan.created_at,
+    safeToExecute: plan.safe_to_execute,
+    requiresApproval: plan.requires_approval
+  };
+}
+
 function toDashboardDefinition(dashboard: ApiDashboardDefinition): DashboardDefinition {
   const widgets = dashboard.definition.widgets ?? [];
   return {
@@ -579,21 +628,17 @@ function toApprovalRequest(plan: FirmwarePlan): ApprovalRequest {
   };
 }
 
-const demoAgentSession: AgentSession = {
+const demoAgentPlans: AgentSession[] = [{
+  id: "demo-agent-plan",
   prompt: "Prepare a Q2 firmware update plan for lab DGX systems.",
   response: "Draft plan only. Execution requires image approval, fresh inventory, readiness checks, and user approval.",
   intent: "firmware_plan",
   toolCalls: ["search_inventory", "search_firmware", "create_firmware_update_plan"],
-  policy: "Awaiting target version, image checksum, maintenance window, and approval"
-};
-
-const liveAgentSession: AgentSession = {
-  prompt: "No active request",
-  response: "Submit a request to create a constrained, policy-checked plan.",
-  intent: "idle",
-  toolCalls: [],
-  policy: "No plan pending"
-};
+  policy: "Awaiting target version, image checksum, maintenance window, and approval",
+  createdAt: "2026-06-10T15:20:00Z",
+  safeToExecute: false,
+  requiresApproval: true
+}];
 
 const demoCapabilitySnapshots: CapabilitySnapshot[] = [
   {

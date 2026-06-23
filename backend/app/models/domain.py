@@ -474,6 +474,22 @@ class FirmwareUpdatePlanItem(Base, TimestampMixin):
     error_message: Mapped[str | None] = mapped_column(Text)
 
 
+class AgentPlan(Base, TimestampMixin):
+    __tablename__ = "agent_plans"
+    __table_args__ = (Index("ix_agent_plans_tenant_created", "tenant_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    intent: Mapped[str] = mapped_column(String(120), nullable=False)
+    safe_to_execute: Mapped[bool] = mapped_column(Boolean, default=False)
+    requires_approval: Mapped[bool] = mapped_column(Boolean, default=True)
+    response: Mapped[str] = mapped_column(Text, nullable=False)
+    tool_calls: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    policy: Mapped[dict | None] = mapped_column(JSONB)
+
+
 class DashboardDefinition(Base, TimestampMixin):
     __tablename__ = "dashboard_definitions"
 
