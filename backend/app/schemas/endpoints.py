@@ -104,3 +104,21 @@ class CredentialPreviewRead(BaseModel):
     can_decrypt: bool | None = None
     username_configured: bool = False
     password_configured: bool = False
+
+
+class TrustBundleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    group_id: uuid.UUID | None = None
+    pem_bundle: str = Field(default="", max_length=100_000)
+    allow_insecure: bool = False
+
+
+class TrustBundleRead(OrmModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    group_id: uuid.UUID | None
+    name: str
+    allow_insecure: bool
+    pem_configured: bool
+    created_at: datetime
+    updated_at: datetime

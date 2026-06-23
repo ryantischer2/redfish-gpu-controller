@@ -37,6 +37,15 @@ export type CredentialRecord = {
   updatedAt: string;
 };
 
+export type TrustBundleRecord = {
+  id: string;
+  name: string;
+  scope: string;
+  allowInsecure: boolean;
+  pemConfigured: boolean;
+  updatedAt: string;
+};
+
 type ApiCredentialRecord = {
   id: string;
   name: string;
@@ -44,6 +53,15 @@ type ApiCredentialRecord = {
   endpoint_id: string | null;
   priority: number;
   enabled: boolean;
+  updated_at: string;
+};
+
+type ApiTrustBundleRecord = {
+  id: string;
+  name: string;
+  group_id: string | null;
+  allow_insecure: boolean;
+  pem_configured: boolean;
   updated_at: string;
 };
 
@@ -551,6 +569,7 @@ export async function loadControllerState() {
     endpointResponse,
     groups,
     credentials,
+    trustBundles,
     jobs,
     auditLogs,
     redfishEvents,
@@ -563,6 +582,7 @@ export async function loadControllerState() {
       apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
       apiGet<Group[]>("/api/v1/groups"),
       apiGetOptional<ApiCredentialRecord[]>("/api/v1/credentials?limit=100", [403]),
+      apiGetOptional<ApiTrustBundleRecord[]>("/api/v1/trust-bundles?limit=100", [403]),
       apiGet<Job[]>("/api/v1/jobs"),
       apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25"),
       apiGet<ApiRedfishEvent[]>("/api/v1/events?limit=25"),
@@ -579,11 +599,15 @@ export async function loadControllerState() {
   const liveAgentPlans = (agentPlanResponse ?? []).map(toAgentSession);
   const liveCredentials =
     endpoints && groups ? (credentials ?? []).map((credential) => toCredentialRecord(credential, endpoints, groups)) : [];
+  const liveTrustBundles = groups
+    ? (trustBundles ?? []).map((trustBundle) => toTrustBundleRecord(trustBundle, groups))
+    : [];
 
   return {
     endpoints: endpoints ?? demoEndpoints,
     groups: groups ?? demoGroups,
     credentials: liveTenant ? liveCredentials : demoCredentials,
+    trustBundles: liveTenant ? liveTrustBundles : demoTrustBundles,
     jobs: jobs ?? demoJobs,
     agentPlans: liveTenant ? liveAgentPlans : demoAgentPlans,
     capabilitySnapshots: liveTenant ? liveCapabilitySnapshots ?? [] : demoCapabilitySnapshots,
@@ -711,6 +735,23 @@ function toCredentialRecord(
   };
 }
 
+function toTrustBundleRecord(trustBundle: ApiTrustBundleRecord, groups: Group[]): TrustBundleRecord {
+  const group = trustBundle.group_id ? groups.find((item) => item.id === trustBundle.group_id) : null;
+  const scope = group
+    ? `group: ${group.name}`
+    : trustBundle.group_id
+      ? `group: ${trustBundle.group_id}`
+      : "tenant default";
+  return {
+    id: trustBundle.id,
+    name: trustBundle.name,
+    scope,
+    allowInsecure: trustBundle.allow_insecure,
+    pemConfigured: trustBundle.pem_configured,
+    updatedAt: trustBundle.updated_at
+  };
+}
+
 function toDashboardDefinition(dashboard: ApiDashboardDefinition): DashboardDefinition {
   const widgets = dashboard.definition.widgets ?? [];
   return {
@@ -821,6 +862,25 @@ const demoCredentials: CredentialRecord[] = [
     priority: 50,
     enabled: true,
     updatedAt: "2026-06-10T15:14:00Z"
+  }
+];
+
+const demoTrustBundles: TrustBundleRecord[] = [
+  {
+    id: "trust-tenant",
+    name: "Production BMC CA",
+    scope: "tenant default",
+    allowInsecure: false,
+    pemConfigured: true,
+    updatedAt: "2026-06-10T15:16:00Z"
+  },
+  {
+    id: "trust-lab",
+    name: "Lab self-signed BMCs",
+    scope: "group: Lab BMCs",
+    allowInsecure: true,
+    pemConfigured: false,
+    updatedAt: "2026-06-10T15:17:00Z"
   }
 ];
 

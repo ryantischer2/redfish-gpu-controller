@@ -8,6 +8,7 @@ import {
   createDashboardDraftAction,
   createEndpointGroup,
   createFirmwarePlanAction,
+  createTrustBundleAction,
   createManualEndpoint,
   previewRedfishOperationAction,
   queueSubnetDiscovery,
@@ -22,6 +23,7 @@ type WorkflowFormsProps = {
   groups: Group[];
   endpoints: Endpoint[];
   testFixturesEnabled: boolean;
+  canManageTrust: boolean;
 };
 
 const initialWorkflowActionState: WorkflowActionState = {
@@ -62,7 +64,7 @@ function FormStatus({ message, status }: { message: string; status: string }) {
   );
 }
 
-export function WorkflowForms({ groups, endpoints, testFixturesEnabled }: WorkflowFormsProps) {
+export function WorkflowForms({ groups, endpoints, testFixturesEnabled, canManageTrust }: WorkflowFormsProps) {
   const [endpointState, endpointAction, endpointPending] = useActionState(
     createManualEndpoint,
     initialWorkflowActionState
@@ -76,6 +78,7 @@ export function WorkflowForms({ groups, endpoints, testFixturesEnabled }: Workfl
     createCredentialCandidate,
     initialWorkflowActionState
   );
+  const [trustState, trustAction, trustPending] = useActionState(createTrustBundleAction, initialWorkflowActionState);
   const [csvState, csvAction, csvPending] = useActionState(reviewEndpointCsvAction, initialCsvActionState);
   const [fixtureState, fixtureAction, fixturePending] = useActionState(seedResetFixture, initialWorkflowActionState);
   const [agentState, agentAction, agentPending] = useActionState(createAgentPlanAction, initialWorkflowActionState);
@@ -301,6 +304,39 @@ export function WorkflowForms({ groups, endpoints, testFixturesEnabled }: Workfl
         </button>
         <FormStatus message={credentialState.message} status={credentialState.status} />
       </form>
+
+      {canManageTrust ? (
+        <form className="form-block" id="trust-settings" action={trustAction}>
+          <h3>Trust Settings</h3>
+          <div className="field">
+            <label htmlFor="trust-name">Name</label>
+            <input id="trust-name" name="name" placeholder="Lab BMC trust" required />
+          </div>
+          <div className="field">
+            <label htmlFor="trust-group">Group</label>
+            <select id="trust-group" name="group_id">
+              <option value="">Tenant default</option>
+              {groups.map((group) => (
+                <option value={group.id} key={group.id}>
+                  {group.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="pem-bundle">CA certificate bundle</label>
+            <textarea id="pem-bundle" name="pem_bundle" rows={5} placeholder="-----BEGIN CERTIFICATE-----" />
+          </div>
+          <label className="check-row compact-check" htmlFor="trust-allow-insecure">
+            <input id="trust-allow-insecure" name="allow_insecure" type="checkbox" />
+            <span>High-risk: disable TLS certificate verification for this scope</span>
+          </label>
+          <button className="button primary" title="Save BMC TLS trust setting" disabled={trustPending}>
+            <ShieldCheck size={16} /> {trustPending ? "Saving" : "Save Trust"}
+          </button>
+          <FormStatus message={trustState.message} status={trustState.status} />
+        </form>
+      ) : null}
 
       <form className="form-block" id="csv-import" action={csvAction}>
         <h3>CSV Import</h3>

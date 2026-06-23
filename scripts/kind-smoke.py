@@ -40,6 +40,25 @@ ENDPOINT_CREDENTIAL_PRIORITY = int(
         str(-(int(RUN_ID) if RUN_ID.isdigit() else secrets.randbelow(1_000_000_000))),
     )
 )
+VALID_TEST_CA_PEM = """-----BEGIN CERTIFICATE-----
+MIIDFTCCAf2gAwIBAgIUJB5MWojP5yIsBHvsusFTes4WfzwwDQYJKoZIhvcNAQEL
+BQAwGjEYMBYGA1UEAwwPcmVkZmlzaC10ZXN0LWNhMB4XDTI2MDYyMzE1MzgyOFoX
+DTI2MDcyMzE1MzgyOFowGjEYMBYGA1UEAwwPcmVkZmlzaC10ZXN0LWNhMIIBIjAN
+BgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqw5R/c8jBxq+kqvz8JFbkcAm+Ibo
+SnCZpZuBkX8aKXjKuKLXk+WH+bbAfYTclizz/H5irlZzzrmR1gEoc5hT8Mxv/bJ5
+gOqXkbzOrj+snVvQ63AzXJVnaFeTBZnpzaiMv0qvdOgVc5UerX6kL/a0tF4hi4Gm
+TosVXNU3Cw3ie5Jli81jndd69apkp8Uz/W/BlExH7vDjkaMRhh1tgthQh8iuBXyS
+2kksUXzyW0SsUdZa0nJS36WhXluGVhbtTTMzwjDZdpS87Dn5iK8ld1RwOie17j0d
+ahaexjEOyWfvlxaOZjrYfv2vc2/PhUSvjk1/3xnL+AEyfEIRXup1ypXlvwIDAQAB
+o1MwUTAdBgNVHQ4EFgQUnOzmfpEFC2IYngtOb++DTLvdDwIwHwYDVR0jBBgwFoAU
+nOzmfpEFC2IYngtOb++DTLvdDwIwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0B
+AQsFAAOCAQEAiADFDItvdD12nxITgWi43pdt1hkA1s68qJ2DzbIgI5Vd9Ug1h7nD
+XaPqSF3j66N+1zs0uMDe1DTY932BKcior6ubE9k0/2tgOtxLKNsVvkLGKk7OGwqe
+p0l19t6sg1dFT4aZOdyLy5+9A2Kh5kkeXlzxovTwEM7Vrt0LFRugsLWKFpM87OIY
+BO+B49Gf6DiAjVHBOdkejMRpyDQ8B98A6UyM/3Ala+Yj/npzeRF2G/Q2GOD8YWXU
+vooIEjrxGNgL9HhZ4D/HXZxa6CheFJn4Bp2OR4oRPFDOlrCeYxDV1gsgF1bxloTy
+fBFcTH7vnSDn2gXoyPl8DufgllMvnNUf+Q==
+-----END CERTIFICATE-----"""
 
 
 class SmokeError(RuntimeError):
@@ -402,6 +421,26 @@ def main() -> int:
             f"credential list leaked secret metadata: {matching_credential}",
         )
 
+        step("Saving group trust settings and verifying redaction")
+        trust_bundle = app.post(
+            "/api/v1/trust-bundles",
+            {
+                "name": f"Smoke Trust {RUN_ID}",
+                "group_id": group["id"],
+                "pem_bundle": VALID_TEST_CA_PEM,
+                "allow_insecure": True,
+            },
+        )
+        assert_true(trust_bundle.get("pem_configured") is True, f"trust bundle did not mark PEM configured: {trust_bundle}")
+        trust_bundles = app.get("/api/v1/trust-bundles", params={"limit": 25})
+        matching_trust_bundle = next((item for item in trust_bundles if item.get("id") == trust_bundle["id"]), None)
+        assert_true(matching_trust_bundle is not None, f"trust bundle missing from redacted list: {trust_bundles}")
+        trust_bundle_text = json.dumps(matching_trust_bundle)
+        assert_true(
+            "pem_bundle" not in trust_bundle_text and "redfish-test-ca" not in trust_bundle_text,
+            f"trust bundle list leaked certificate material: {matching_trust_bundle}",
+        )
+
         step("Previewing and importing endpoint CSV")
         csv_hostname = f"csv-bmc-{RUN_ID}"
         csv_content = (
@@ -526,6 +565,7 @@ def main() -> int:
             ("dashboard.draft.create", dashboard["id"]),
             ("firmware.artifact.create", firmware_artifact["id"]),
             ("firmware.plan.create", firmware_plan["id"]),
+            ("trust_bundle.create", trust_bundle["id"]),
             ("event.redfish.receive", redfish_event["event_id"]),
         ]
         missing_audit = [
@@ -548,6 +588,17 @@ def main() -> int:
         assert_true(
             "password" not in json.dumps(credential_audit.get("after", {})).lower(),
             "credential audit leaked password material",
+        )
+        trust_audit = next(
+            entry
+            for entry in audit_logs
+            if entry["action"] == "trust_bundle.create" and entry.get("resource_id") == trust_bundle["id"]
+        )
+        assert_true(trust_audit.get("sensitivity") == "high_risk", "insecure trust audit was not marked high risk")
+        assert_true(
+            trust_audit.get("after") == {"redacted": True}
+            and "redfish-test-ca" not in json.dumps(trust_audit.get("after", {})),
+            "trust audit leaked trust metadata or certificate material",
         )
 
         print(

@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import ssl
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -7,6 +8,7 @@ from urllib.parse import quote
 import httpx
 
 MAX_SCAN_TARGETS = 250_000
+HttpxVerify = bool | ssl.SSLContext
 
 
 @dataclass(frozen=True)
@@ -14,7 +16,7 @@ class RedfishProbeTarget:
     address: str
     scheme: str = "https"
     port: int = 443
-    verify_tls: bool = True
+    verify_tls: HttpxVerify = True
 
     @property
     def service_root_url(self) -> str:
@@ -102,6 +104,7 @@ async def scan_targets(
     concurrency: int,
     timeout_seconds: float,
     verify_tls: bool = True,
+    verify: HttpxVerify | None = None,
     addresses: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     client = RedfishClient(timeout_seconds=timeout_seconds)
@@ -112,7 +115,12 @@ async def scan_targets(
 
     async def probe_one(address: str, scheme: str, port: int) -> None:
         async with semaphore:
-            target = RedfishProbeTarget(address=address, scheme=scheme, port=port, verify_tls=verify_tls)
+            target = RedfishProbeTarget(
+                address=address,
+                scheme=scheme,
+                port=port,
+                verify_tls=verify if verify is not None else verify_tls,
+            )
             service_root = await client.probe(target)
             if service_root:
                 results.append(

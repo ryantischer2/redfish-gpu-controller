@@ -1,4 +1,5 @@
 import time
+import ssl
 from typing import Any, Literal
 
 import httpx
@@ -6,6 +7,7 @@ from pydantic import BaseModel
 
 
 RedfishMethod = Literal["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE"]
+HttpxVerify = bool | ssl.SSLContext
 READ_ONLY_METHODS = {"GET", "HEAD"}
 WRITE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
 
@@ -30,7 +32,7 @@ class DeterministicRedfishClient:
         self,
         base_url: str,
         *,
-        verify_tls: bool = True,
+        verify_tls: HttpxVerify = True,
         timeout_seconds: float = 10.0,
         auth: tuple[str, str] | None = None,
         allow_writes: bool = False,
@@ -94,4 +96,3 @@ class DeterministicRedfishClient:
             raise RedfishClientError("write method requested while writes are disabled")
         if "/Actions/" in uri and method in READ_ONLY_METHODS:
             raise RedfishClientError("actions are discovered from payloads, not invoked during reads")
-

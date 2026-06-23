@@ -242,6 +242,18 @@ def test_agent_plan_permissions_are_not_capability_read() -> None:
     assert "agent:plan:create" in operator_permissions
 
 
+def test_trust_permissions_are_operator_only() -> None:
+    viewer_permissions = _permissions_for_roles(["viewer"])
+    operator_permissions = _permissions_for_roles(["operator"])
+
+    assert "trust:read" not in viewer_permissions
+    assert "trust:write" not in viewer_permissions
+    assert "trust:insecure" not in viewer_permissions
+    assert "trust:read" in operator_permissions
+    assert "trust:write" in operator_permissions
+    assert "trust:insecure" in operator_permissions
+
+
 def test_dev_header_mode_does_not_wildcard_real_bearer_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENVIRONMENT", "development")
     monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")

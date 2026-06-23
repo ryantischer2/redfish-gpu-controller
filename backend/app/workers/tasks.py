@@ -8,7 +8,7 @@ from app.core.config import get_settings
 from app.db.session import AsyncSessionLocal
 from app.models import Endpoint, EndpointGroupMembership, Job, OperationConfirmationToken
 from app.models.domain import EndpointStatus, JobStatus
-from app.redfish.client import DeterministicRedfishClient
+from app.redfish.client import DeterministicRedfishClient, HttpxVerify
 from app.redfish.explorer import ExploreEndpointRequest, explore_redfish_graph
 from app.schemas.jobs import MAX_OPERATION_ENDPOINTS
 from app.services.credentials import resolve_credential_for_endpoint
@@ -18,6 +18,7 @@ from app.services.operation_resources import resource_payloads_for_operation
 from app.services.operation_safety import evaluate_operation_safety, operation_safety_payload
 from app.services.redfish import redfish_base_url, scan_targets
 from app.services.redfish_operations import RedfishOperationRequest, build_operation_requests, operation_target_plan
+from app.services.trust import resolve_trust_for_endpoint, resolve_trust_for_groups
 from app.workers.celery_app import celery_app
 
 MAX_OPERATION_REQUESTS_PER_ENDPOINT = 8
@@ -30,7 +31,7 @@ class PreparedOperationEndpoint:
     endpoint_id: uuid.UUID
     hostname: str
     base_url: str
-    verify_tls: bool
+    verify_tls: HttpxVerify
     timeout_seconds: float
     auth: tuple[str, str] | None
     requests: list[RedfishOperationRequest]
@@ -64,13 +65,20 @@ async def _discovery_scan(job_id: uuid.UUID) -> dict:
 
         try:
             params = job.parameters
+            assigned_group_ids = [uuid.UUID(str(group_id)) for group_id in params.get("assign_group_ids", [])]
+            effective_trust = await resolve_trust_for_groups(
+                session,
+                job.tenant_id,
+                assigned_group_ids,
+                allow_insecure_override=params.get("allow_insecure_tls", False),
+            )
             findings = await scan_targets(
                 cidrs=params["cidrs"],
                 schemes=params.get("schemes", ["https", "http"]),
                 ports=params.get("ports", [443, 80]),
                 concurrency=params.get("concurrency", 128),
                 timeout_seconds=params.get("timeout_seconds", 3.0),
-                verify_tls=not params.get("allow_insecure_tls", False),
+                verify=effective_trust.verify,
                 addresses=params.get("addresses", []),
             )
 
@@ -103,11 +111,11 @@ async def _discovery_scan(job_id: uuid.UUID) -> dict:
                         address=finding["address"],
                         scheme=finding["scheme"],
                         port=finding["port"],
-                        verify_tls=not params.get("allow_insecure_tls", False),
+                        verify_tls=effective_trust.verify_tls,
                     )
                     session.add(endpoint)
                     created += 1
-                _apply_discovery_connection(endpoint, finding, verify_tls=not params.get("allow_insecure_tls", False))
+                _apply_discovery_connection(endpoint, finding, verify_tls=effective_trust.verify_tls)
                 endpoint.redfish_uuid = redfish_uuid
                 endpoint.vendor = service_root.get("Vendor")
                 endpoint.model = service_root.get("Product")
@@ -116,12 +124,12 @@ async def _discovery_scan(job_id: uuid.UUID) -> dict:
                 endpoint.inventory = {"service_root": service_root}
                 endpoint.labels = {**(endpoint.labels or {}), **finding["labels"]}
                 await session.flush()
-                for group_id in params.get("assign_group_ids", []):
+                for group_id in assigned_group_ids:
                     membership = await session.get(
                         EndpointGroupMembership,
                         {
                             "endpoint_id": endpoint.id,
-                            "group_id": uuid.UUID(str(group_id)),
+                            "group_id": group_id,
                         },
                     )
                     if not membership:
@@ -129,7 +137,7 @@ async def _discovery_scan(job_id: uuid.UUID) -> dict:
                             EndpointGroupMembership(
                                 tenant_id=job.tenant_id,
                                 endpoint_id=endpoint.id,
-                                group_id=uuid.UUID(str(group_id)),
+                                group_id=group_id,
                             )
                         )
 
@@ -163,9 +171,10 @@ async def _discovery_scan(job_id: uuid.UUID) -> dict:
 
 async def _persist_endpoint_exploration(session, tenant_id: uuid.UUID, endpoint: Endpoint, params: dict) -> None:
     credential = await resolve_credential_for_endpoint(session, tenant_id, endpoint.id)
+    effective_trust = await resolve_trust_for_endpoint(session, tenant_id, endpoint.id)
     client = DeterministicRedfishClient(
         redfish_base_url(endpoint.scheme, endpoint.address, endpoint.port),
-        verify_tls=endpoint.verify_tls,
+        verify_tls=effective_trust.verify,
         timeout_seconds=params.get("timeout_seconds", 3.0),
         auth=(credential.username, credential.password) if credential else None,
     )
@@ -233,12 +242,13 @@ async def _redfish_operation(job_id: uuid.UUID) -> dict:
                         f"limit is {MAX_OPERATION_REQUESTS_PER_ENDPOINT}"
                     )
                 credential = await resolve_credential_for_endpoint(session, job.tenant_id, endpoint.id)
+                effective_trust = await resolve_trust_for_endpoint(session, job.tenant_id, endpoint.id)
                 prepared_endpoints.append(
                     PreparedOperationEndpoint(
                         endpoint_id=endpoint.id,
                         hostname=endpoint.hostname,
                         base_url=redfish_base_url(endpoint.scheme, endpoint.address, endpoint.port),
-                        verify_tls=endpoint.verify_tls,
+                        verify_tls=effective_trust.verify,
                         timeout_seconds=float(params.get("timeout_seconds", 10.0)),
                         auth=(credential.username, credential.password) if credential else None,
                         requests=requests,

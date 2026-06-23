@@ -24,8 +24,29 @@ from app.api.routes.endpoints import (
 )
 from app.core.config import get_settings
 from app.core.crypto import encrypt_secret
-from app.models import Credential, Endpoint, EndpointGroup
+from app.models import Credential, Endpoint, EndpointGroup, TrustBundle
 from app.services.credentials import preview_credential_for_endpoint, resolve_credential_for_endpoint
+
+
+VALID_TEST_CA_PEM = """-----BEGIN CERTIFICATE-----
+MIIDFTCCAf2gAwIBAgIUJB5MWojP5yIsBHvsusFTes4WfzwwDQYJKoZIhvcNAQEL
+BQAwGjEYMBYGA1UEAwwPcmVkZmlzaC10ZXN0LWNhMB4XDTI2MDYyMzE1MzgyOFoX
+DTI2MDcyMzE1MzgyOFowGjEYMBYGA1UEAwwPcmVkZmlzaC10ZXN0LWNhMIIBIjAN
+BgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqw5R/c8jBxq+kqvz8JFbkcAm+Ibo
+SnCZpZuBkX8aKXjKuKLXk+WH+bbAfYTclizz/H5irlZzzrmR1gEoc5hT8Mxv/bJ5
+gOqXkbzOrj+snVvQ63AzXJVnaFeTBZnpzaiMv0qvdOgVc5UerX6kL/a0tF4hi4Gm
+TosVXNU3Cw3ie5Jli81jndd69apkp8Uz/W/BlExH7vDjkaMRhh1tgthQh8iuBXyS
+2kksUXzyW0SsUdZa0nJS36WhXluGVhbtTTMzwjDZdpS87Dn5iK8ld1RwOie17j0d
+ahaexjEOyWfvlxaOZjrYfv2vc2/PhUSvjk1/3xnL+AEyfEIRXup1ypXlvwIDAQAB
+o1MwUTAdBgNVHQ4EFgQUnOzmfpEFC2IYngtOb++DTLvdDwIwHwYDVR0jBBgwFoAU
+nOzmfpEFC2IYngtOb++DTLvdDwIwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0B
+AQsFAAOCAQEAiADFDItvdD12nxITgWi43pdt1hkA1s68qJ2DzbIgI5Vd9Ug1h7nD
+XaPqSF3j66N+1zs0uMDe1DTY932BKcior6ubE9k0/2tgOtxLKNsVvkLGKk7OGwqe
+p0l19t6sg1dFT4aZOdyLy5+9A2Kh5kkeXlzxovTwEM7Vrt0LFRugsLWKFpM87OIY
+BO+B49Gf6DiAjVHBOdkejMRpyDQ8B98A6UyM/3Ala+Yj/npzeRF2G/Q2GOD8YWXU
+vooIEjrxGNgL9HhZ4D/HXZxa6CheFJn4Bp2OR4oRPFDOlrCeYxDV1gsgF1bxloTy
+fBFcTH7vnSDn2gXoyPl8DufgllMvnNUf+Q==
+-----END CERTIFICATE-----"""
 
 
 class FakeScalarResult:
@@ -390,6 +411,127 @@ def test_credential_list_route_requires_credential_read(monkeypatch: pytest.Monk
     )
 
     assert response.status_code == 403
+    get_settings.cache_clear()
+
+
+def test_trust_bundle_routes_redact_pem_and_validate_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    group = EndpointGroup(id=uuid.uuid4(), tenant_id=tenant_id, name="Lab BMCs")
+    now = datetime(2026, 6, 23, tzinfo=UTC)
+    app = FastAPI()
+    app.include_router(endpoints_router, prefix="/api/v1")
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.added = []
+
+        async def get(self, model, key):
+            if model is EndpointGroup and key == group.id:
+                return group
+            return None
+
+        async def scalars(self, _query):
+            return [item for item in self.added if isinstance(item, TrustBundle)]
+
+        def add(self, value):
+            self.added.append(value)
+
+        async def flush(self):
+            for item in self.added:
+                if getattr(item, "id", None) is None:
+                    item.id = uuid.uuid4()
+                if hasattr(item, "created_at") and getattr(item, "created_at", None) is None:
+                    item.created_at = now
+                if hasattr(item, "updated_at") and getattr(item, "updated_at", None) is None:
+                    item.updated_at = now
+
+        async def commit(self):
+            return None
+
+        async def refresh(self, _value):
+            return None
+
+    fake_session = FakeSession()
+
+    async def fake_session_dep():
+        yield fake_session
+
+    app.dependency_overrides[session_dep] = fake_session_dep
+    client = TestClient(app)
+    headers = {
+        "X-Tenant-ID": str(tenant_id),
+        "X-Permissions": "trust:read,trust:write",
+    }
+    create_response = client.post(
+        "/api/v1/trust-bundles",
+        json={"name": "Lab self-signed CA", "group_id": str(group.id), "pem_bundle": VALID_TEST_CA_PEM},
+        headers=headers,
+    )
+    list_response = client.get("/api/v1/trust-bundles?limit=10", headers=headers)
+
+    assert create_response.status_code == 200
+    created = create_response.json()
+    assert created["name"] == "Lab self-signed CA"
+    assert created["group_id"] == str(group.id)
+    assert created["pem_configured"] is True
+    assert "pem_bundle" not in created
+    assert VALID_TEST_CA_PEM not in json.dumps(created)
+    assert list_response.status_code == 200
+    listed = list_response.json()
+    assert listed[0]["id"] == created["id"]
+    rendered = json.dumps(listed)
+    assert "pem_bundle" not in rendered
+    assert "redfish-test-ca" not in rendered
+    audit_entry = next(item for item in fake_session.added if getattr(item, "action", None) == "trust_bundle.create")
+    assert audit_entry.sensitivity == "secret"
+    assert audit_entry.after == {"redacted": True}
+    assert "redfish-test-ca" not in json.dumps(audit_entry.after)
+    get_settings.cache_clear()
+
+
+def test_trust_bundle_routes_reject_missing_material_and_viewer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    app = FastAPI()
+    app.include_router(endpoints_router, prefix="/api/v1")
+
+    class FakeSession:
+        async def scalars(self, _query):
+            return []
+
+    async def fake_session_dep():
+        yield FakeSession()
+
+    app.dependency_overrides[session_dep] = fake_session_dep
+    client = TestClient(app)
+
+    forbidden_response = client.get(
+        "/api/v1/trust-bundles",
+        headers={"X-Tenant-ID": str(tenant_id), "X-Permissions": "endpoint:read"},
+    )
+    missing_material_response = client.post(
+        "/api/v1/trust-bundles",
+        json={"name": "empty trust"},
+        headers={"X-Tenant-ID": str(tenant_id), "X-Permissions": "trust:write"},
+    )
+    invalid_pem_response = client.post(
+        "/api/v1/trust-bundles",
+        json={"name": "bad pem", "pem_bundle": "not a certificate"},
+        headers={"X-Tenant-ID": str(tenant_id), "X-Permissions": "trust:write"},
+    )
+    insecure_without_permission_response = client.post(
+        "/api/v1/trust-bundles",
+        json={"name": "insecure trust", "allow_insecure": True},
+        headers={"X-Tenant-ID": str(tenant_id), "X-Permissions": "trust:write"},
+    )
+
+    assert forbidden_response.status_code == 403
+    assert missing_material_response.status_code == 400
+    assert invalid_pem_response.status_code == 400
+    assert insecure_without_permission_response.status_code == 403
     get_settings.cache_clear()
 
 

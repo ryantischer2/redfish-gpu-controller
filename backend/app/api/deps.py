@@ -33,6 +33,9 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "firmware:plan:read",
         "job:read",
         "redfish:write",
+        "trust:insecure",
+        "trust:read",
+        "trust:write",
     },
     "viewer": {
         "audit:read",

@@ -26,7 +26,8 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
@@ -523,13 +524,24 @@ th {
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: 6px;
-  min-height: 36px;
   padding: 0 10px;
   background: white;
+}
+
+.field input,
+.field select {
+  min-height: 36px;
+}
+
+.field textarea {
+  min-height: 110px;
+  padding: 10px;
+  resize: vertical;
 }
 
 @media (max-width: 1100px) {

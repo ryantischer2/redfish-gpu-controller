@@ -9,14 +9,14 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import actor_user_id_dep, require_permission, session_dep, tenant_id_dep
+from app.api.deps import AuthContext, actor_user_id_dep, auth_context_dep, has_permission, require_permission, session_dep, tenant_id_dep
 from app.core.config import get_settings
 from app.core.crypto import encrypt_secret
-from app.models import Credential, Endpoint, EndpointGroup, EndpointGroupMembership
+from app.models import Credential, Endpoint, EndpointGroup, EndpointGroupMembership, TrustBundle
 from app.models.domain import EndpointStatus
 from app.redfish.explorer import ExploredResource, ExplorationResult
 from app.redfish.graph import Link, stable_hash
@@ -30,11 +30,14 @@ from app.schemas.endpoints import (
     EndpointUpdate,
     GroupCreate,
     GroupRead,
+    TrustBundleCreate,
+    TrustBundleRead,
 )
 from app.schemas.jobs import CsvImportPreview, CsvImportResult
 from app.services.audit import record_audit
 from app.services.credentials import preview_credential_for_endpoint
 from app.services.inventory_persistence import persist_exploration_result
+from app.services.trust import validate_ca_pem_bundle
 
 router = APIRouter()
 
@@ -354,6 +357,73 @@ async def list_credentials(
     return list(result)
 
 
+@router.get("/trust-bundles", response_model=list[TrustBundleRead])
+async def list_trust_bundles(
+    _permission: None = Depends(require_permission("trust:read")),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    session: AsyncSession = Depends(session_dep),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[TrustBundleRead]:
+    result = await session.scalars(
+        select(TrustBundle)
+        .where(TrustBundle.tenant_id == tenant_id)
+        .order_by(TrustBundle.name)
+        .limit(limit)
+    )
+    return [_trust_bundle_read(bundle) for bundle in result]
+
+
+@router.post("/trust-bundles", response_model=TrustBundleRead)
+async def create_trust_bundle(
+    payload: TrustBundleCreate,
+    _permission: None = Depends(require_permission("trust:write")),
+    tenant_id: uuid.UUID = Depends(tenant_id_dep),
+    actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
+    session: AsyncSession = Depends(session_dep),
+    auth_context: AuthContext = Depends(auth_context_dep),
+    authorization: str | None = Header(default=None),
+    x_permissions: str | None = Header(default=None),
+) -> TrustBundleRead:
+    try:
+        pem_bundle = validate_ca_pem_bundle(payload.pem_bundle)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not pem_bundle and not payload.allow_insecure:
+        raise HTTPException(status_code=400, detail="PEM bundle or allow_insecure is required")
+    if payload.allow_insecure and not _request_has_permission(
+        "trust:insecure",
+        authorization=authorization,
+        x_permissions=x_permissions,
+        auth_context=auth_context,
+    ):
+        raise HTTPException(status_code=403, detail="missing permission: trust:insecure")
+    if payload.group_id:
+        await _get_group(session, tenant_id, payload.group_id)
+
+    trust_bundle = TrustBundle(
+        tenant_id=tenant_id,
+        group_id=payload.group_id,
+        name=payload.name,
+        pem_bundle=pem_bundle,
+        allow_insecure=payload.allow_insecure,
+    )
+    session.add(trust_bundle)
+    await session.flush()
+    await record_audit(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="trust_bundle.create",
+        resource_type="trust_bundle",
+        resource_id=str(trust_bundle.id),
+        sensitivity="high_risk" if trust_bundle.allow_insecure else "secret",
+        after={"redacted": True},
+    )
+    await session.commit()
+    await session.refresh(trust_bundle)
+    return _trust_bundle_read(trust_bundle)
+
+
 @router.post("/imports/endpoints/csv/preview", response_model=CsvImportPreview)
 async def preview_endpoint_csv(
     _permission: None = Depends(require_permission("endpoint:write")),
@@ -602,6 +672,35 @@ def _endpoint_snapshot(endpoint: Endpoint) -> dict:
         "verify_tls": endpoint.verify_tls,
         "labels": endpoint.labels,
     }
+
+
+def _trust_bundle_read(bundle: TrustBundle) -> TrustBundleRead:
+    return TrustBundleRead(
+        id=bundle.id,
+        tenant_id=bundle.tenant_id,
+        group_id=bundle.group_id,
+        name=bundle.name,
+        allow_insecure=bundle.allow_insecure,
+        pem_configured=bool(bundle.pem_bundle),
+        created_at=bundle.created_at,
+        updated_at=bundle.updated_at,
+    )
+
+
+def _request_has_permission(
+    permission: str,
+    *,
+    authorization: str | None,
+    x_permissions: str | None,
+    auth_context: AuthContext,
+) -> bool:
+    settings = get_settings()
+    if settings.environment != "production" and settings.dev_header_auth_enabled and not authorization:
+        if not x_permissions:
+            return True
+        permissions = {item.strip() for item in x_permissions.split(",") if item.strip()}
+        return permission in permissions or "*" in permissions
+    return has_permission(auth_context.permissions, permission)
 
 
 def _reset_operation_fixture(endpoint: Endpoint) -> ExplorationResult:

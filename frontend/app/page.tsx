@@ -28,6 +28,7 @@ export default async function Home() {
     endpoints,
     groups,
     credentials,
+    trustBundles,
     jobs,
     agentPlans,
     capabilitySnapshots,
@@ -47,6 +48,8 @@ export default async function Home() {
   const gpuSystems = endpoints.filter((endpoint) => endpoint.labels.platform === "nvidia").length;
   const localSetupEnabled = process.env.LOCAL_SETUP_ENABLED === "true";
   const testFixturesEnabled = process.env.TEST_FIXTURES_ENABLED === "true";
+  const canManageTrust =
+    !session || session.roles.some((role) => role === "tenant_admin" || role === "operator");
 
   return (
     <main className="shell">
@@ -71,6 +74,11 @@ export default async function Home() {
           <a href="#credentials" title="Credential vault">
             <KeyRound size={18} /> Credentials
           </a>
+          {canManageTrust ? (
+            <a href="#trust-settings" title="BMC TLS trust settings">
+              <ShieldCheck size={18} /> Trust
+            </a>
+          ) : null}
           <a href="#approvals" title="Firmware approvals">
             <TriangleAlert size={18} /> Approvals
           </a>
@@ -295,6 +303,40 @@ export default async function Home() {
                   )}
                 </div>
               </div>
+
+              {canManageTrust ? (
+                <div className="panel" id="trust-inventory">
+                  <div className="panel-header">
+                    <h2>Trust Settings</h2>
+                    <span className="subtle">showing {Math.min(trustBundles.length, 6)} of {trustBundles.length} loaded</span>
+                  </div>
+                  <div className="list">
+                    {trustBundles.length === 0 ? (
+                      <div className="list-row">
+                        <strong>No trust settings saved</strong>
+                        <span className="subtle">Add tenant or group-scoped CA bundles for self-signed BMCs.</span>
+                      </div>
+                    ) : (
+                      trustBundles.slice(0, 6).map((trustBundle) => (
+                        <div className="list-row" key={trustBundle.id}>
+                          <div className="row-title">
+                            <strong>{trustBundle.name}</strong>
+                            <span className="subtle">{trustBundle.scope}</span>
+                          </div>
+                          <div className="chips">
+                            <span className={trustBundle.allowInsecure ? "chip warn-chip" : "chip"}>
+                              {trustBundle.allowInsecure ? "TLS verification disabled" : "TLS verified"}
+                            </span>
+                            <span className="chip">
+                              {trustBundle.pemConfigured ? "CA bundle configured" : "no CA bundle"}
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : null}
 
               <div className="panel" id="jobs">
                 <div className="panel-header">
@@ -617,7 +659,12 @@ export default async function Home() {
             </div>
           </section>
 
-          <WorkflowForms groups={groups} endpoints={endpoints} testFixturesEnabled={testFixturesEnabled} />
+          <WorkflowForms
+            groups={groups}
+            endpoints={endpoints}
+            testFixturesEnabled={testFixturesEnabled}
+            canManageTrust={canManageTrust}
+          />
         </div>
       </section>
     </main>

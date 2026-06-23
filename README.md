@@ -4,7 +4,7 @@ A multi-tenant production web application for centrally managing Redfish endpoin
 
 ## What Is Included
 
-- FastAPI backend with tenant-scoped models, endpoint/group/credential/job APIs, audit logging, WebSocket placeholder, and Redfish discovery services.
+- FastAPI backend with tenant-scoped models, endpoint/group/credential/trust/job APIs, audit logging, authenticated event WebSockets, and Redfish discovery services.
 - Safe agent scaffolding with deterministic tool registry, planner, firmware policy draft flow, dashboard DSL validation, Redfish graph explorer, and NVIDIA GPU plugin normalization.
 - Next.js frontend shell for endpoint operations, groups, credentials, discovery, firmware, and bulk actions.
 - Celery worker scaffold for subnet discovery jobs.
@@ -64,9 +64,10 @@ Once signed in, the UI supports the local test path:
 2. Add a manual endpoint.
 3. Optionally seed the endpoint with the local reset-capability fixture when no real BMC is available.
 4. Store a tenant, group, or endpoint-scoped credential.
-5. Queue subnet discovery or direct address discovery, including self-signed lab BMC TLS.
-6. Preview and submit advisory Redfish operations.
-7. Check jobs and audit records from the dashboard.
+5. Save tenant or group-scoped trust settings for self-signed BMC TLS.
+6. Queue subnet discovery or direct address discovery, including self-signed lab BMC TLS.
+7. Preview and submit advisory Redfish operations.
+8. Check jobs and audit records from the dashboard.
 
 After `./scripts/kind-dev.sh` is running with its default local port-forwards,
 rerun the same readiness path from the command line:

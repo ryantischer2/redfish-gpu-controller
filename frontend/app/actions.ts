@@ -407,6 +407,40 @@ export async function createCredentialCandidate(
   }
 }
 
+export async function createTrustBundleAction(
+  _previousState: WorkflowActionState,
+  formData: FormData
+): Promise<WorkflowActionState> {
+  const name = value(formData, "name");
+  const groupId = value(formData, "group_id");
+  const pemBundle = value(formData, "pem_bundle");
+  const allowInsecure = formData.get("allow_insecure") === "on";
+
+  if (!name) {
+    return { status: "error", message: "Trust setting name is required." };
+  }
+  if (!pemBundle && !allowInsecure) {
+    return { status: "error", message: "Paste a CA certificate bundle or allow self-signed BMC certificates." };
+  }
+
+  if (!(await hasLiveTenant())) {
+    return { status: "success", message: `Demo trust setting staged: ${name}.` };
+  }
+
+  try {
+    await apiPostJson("/api/v1/trust-bundles", {
+      name,
+      group_id: groupId || null,
+      pem_bundle: pemBundle,
+      allow_insecure: allowInsecure
+    });
+    revalidatePath("/");
+    return { status: "success", message: `Trust setting saved: ${name}.` };
+  } catch (error) {
+    return errorState(error);
+  }
+}
+
 export async function seedResetFixture(
   _previousState: WorkflowActionState,
   formData: FormData
