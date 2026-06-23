@@ -64,6 +64,56 @@ def test_dashboard_response_includes_draft_definition() -> None:
     assert response["is_draft"] is True
 
 
+def test_dashboard_draft_list_uses_read_permission_and_create_uses_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    dashboard = DashboardDefinition(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        owner_user_id=uuid.uuid4(),
+        name="GPU Firmware",
+        visibility="team",
+        version=1,
+        definition={"widgets": [{"id": "firmware", "title": "Firmware Compliance"}]},
+        is_draft=True,
+        updated_at=datetime(2026, 6, 22, tzinfo=UTC),
+    )
+    app = FastAPI()
+    app.include_router(agent_router, prefix="/api/v1")
+
+    class FakeSession:
+        async def scalars(self, _query):
+            return [dashboard]
+
+    async def fake_session_dep():
+        yield FakeSession()
+
+    app.dependency_overrides[session_dep] = fake_session_dep
+    client = TestClient(app)
+    read_headers = {
+        "X-Tenant-ID": str(tenant_id),
+        "X-Permissions": "dashboard:read",
+    }
+
+    list_response = client.get("/api/v1/dashboards/drafts?limit=1", headers=read_headers)
+    create_response = client.post(
+        "/api/v1/dashboards/drafts",
+        json={"user_request": "GPU firmware report", "owner": "viewer", "visibility": "private"},
+        headers=read_headers,
+    )
+
+    assert list_response.status_code == 200
+    assert list_response.json()[0]["id"] == str(dashboard.id)
+    assert create_response.status_code == 403
+    for invalid_limit in ("0", "-1", "201"):
+        response = client.get(f"/api/v1/dashboards/drafts?limit={invalid_limit}", headers=read_headers)
+        assert response.status_code == 422
+    get_settings.cache_clear()
+
+
 def test_firmware_plan_response_includes_read_model_fields() -> None:
     plan = FirmwareUpdatePlan(
         id=uuid.uuid4(),

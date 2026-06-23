@@ -24,6 +24,7 @@ type WorkflowFormsProps = {
   endpoints: Endpoint[];
   testFixturesEnabled: boolean;
   canManageTrust: boolean;
+  canCreateDashboards: boolean;
 };
 
 const initialWorkflowActionState: WorkflowActionState = {
@@ -64,7 +65,13 @@ function FormStatus({ message, status }: { message: string; status: string }) {
   );
 }
 
-export function WorkflowForms({ groups, endpoints, testFixturesEnabled, canManageTrust }: WorkflowFormsProps) {
+export function WorkflowForms({
+  groups,
+  endpoints,
+  testFixturesEnabled,
+  canManageTrust,
+  canCreateDashboards
+}: WorkflowFormsProps) {
   const [endpointState, endpointAction, endpointPending] = useActionState(
     createManualEndpoint,
     initialWorkflowActionState
@@ -465,17 +472,19 @@ export function WorkflowForms({ groups, endpoints, testFixturesEnabled, canManag
         <FormStatus message={agentState.message} status={agentState.status} />
       </form>
 
-      <form className="form-block" id="dashboard-draft" action={dashboardAction}>
-        <h3>Dashboard Draft</h3>
-        <div className="field">
-          <label htmlFor="dashboard">Request</label>
-          <input id="dashboard" name="request" placeholder="GPU firmware compliance by site" />
-        </div>
-        <button className="button primary" title="Draft constrained dashboard DSL" disabled={dashboardPending}>
-          <ScrollText size={16} /> {dashboardPending ? "Drafting" : "Draft"}
-        </button>
-        <FormStatus message={dashboardState.message} status={dashboardState.status} />
-      </form>
+      {canCreateDashboards ? (
+        <form className="form-block" id="dashboard-draft" action={dashboardAction}>
+          <h3>Dashboard Draft</h3>
+          <div className="field">
+            <label htmlFor="dashboard">Request</label>
+            <input id="dashboard" name="request" placeholder="GPU firmware compliance by site" />
+          </div>
+          <button className="button primary" title="Draft constrained dashboard DSL" disabled={dashboardPending}>
+            <ScrollText size={16} /> {dashboardPending ? "Drafting" : "Draft"}
+          </button>
+          <FormStatus message={dashboardState.message} status={dashboardState.status} />
+        </form>
+      ) : null}
     </section>
   );
 }

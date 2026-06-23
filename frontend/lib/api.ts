@@ -586,7 +586,7 @@ export async function loadControllerState() {
       apiGet<Job[]>("/api/v1/jobs"),
       apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25"),
       apiGet<ApiRedfishEvent[]>("/api/v1/events?limit=25"),
-      apiGet<ApiDashboardDefinition[]>("/api/v1/dashboards/drafts?limit=25"),
+      apiGetOptional<ApiDashboardDefinition[]>("/api/v1/dashboards/drafts?limit=25", [403]),
       apiGet<ApiFirmwarePlan[]>("/api/v1/firmware/plans?limit=25"),
       apiGet<ApiFirmwareArtifact[]>("/api/v1/firmware/artifacts?limit=25"),
       apiGet<ApiAgentPlan[]>("/api/v1/agent/plans?limit=10")

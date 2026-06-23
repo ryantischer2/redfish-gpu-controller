@@ -50,6 +50,7 @@ export default async function Home() {
   const testFixturesEnabled = process.env.TEST_FIXTURES_ENABLED === "true";
   const canManageTrust =
     !session || session.roles.some((role) => role === "tenant_admin" || role === "operator");
+  const canCreateDashboards = canManageTrust;
 
   return (
     <main className="shell">
@@ -664,6 +665,7 @@ export default async function Home() {
             endpoints={endpoints}
             testFixturesEnabled={testFixturesEnabled}
             canManageTrust={canManageTrust}
+            canCreateDashboards={canCreateDashboards}
           />
         </div>
       </section>

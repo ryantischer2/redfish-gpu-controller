@@ -247,7 +247,7 @@ async def create_dashboard_definition_draft(
 
 @router.get("/dashboards/drafts")
 async def list_dashboard_definition_drafts(
-    _permission: None = Depends(require_permission("dashboard:write")),
+    _permission: None = Depends(require_permission("dashboard:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=50, ge=1, le=200),

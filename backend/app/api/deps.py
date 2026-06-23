@@ -23,6 +23,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "credential:read",
         "credential:preview",
         "credential:write",
+        "dashboard:read",
+        "dashboard:write",
         "discovery:write",
         "endpoint:read",
         "endpoint:write",
@@ -40,6 +42,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "viewer": {
         "audit:read",
         "capability:read",
+        "dashboard:read",
         "endpoint:read",
         "events:read",
         "firmware:artifact:read",

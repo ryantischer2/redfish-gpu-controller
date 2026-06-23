@@ -242,6 +242,16 @@ def test_agent_plan_permissions_are_not_capability_read() -> None:
     assert "agent:plan:create" in operator_permissions
 
 
+def test_dashboard_permissions_split_read_and_write() -> None:
+    viewer_permissions = _permissions_for_roles(["viewer"])
+    operator_permissions = _permissions_for_roles(["operator"])
+
+    assert "dashboard:read" in viewer_permissions
+    assert "dashboard:write" not in viewer_permissions
+    assert "dashboard:read" in operator_permissions
+    assert "dashboard:write" in operator_permissions
+
+
 def test_trust_permissions_are_operator_only() -> None:
     viewer_permissions = _permissions_for_roles(["viewer"])
     operator_permissions = _permissions_for_roles(["operator"])
