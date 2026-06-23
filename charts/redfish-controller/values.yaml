@@ -88,6 +88,11 @@ secrets:
   redisPassword: ""
 
 database:
+  timescale:
+    metricRetentionDays: "90"
+    eventRetentionDays: "180"
+    compressAfterDays: "7"
+    chunkIntervalDays: "1"
   internal:
     enabled: true
     image: timescale/timescaledb:latest-pg16

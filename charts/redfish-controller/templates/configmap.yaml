@@ -13,5 +13,9 @@ data:
   TEST_FIXTURES_ENABLED: {{ .Values.config.testFixturesEnabled | quote }}
   REDFISH_OPERATION_EXECUTION_ENABLED: {{ .Values.config.redfishOperationExecutionEnabled | quote }}
   REDFISH_OPERATION_CONCURRENCY: {{ .Values.config.redfishOperationConcurrency | quote }}
+  TIMESCALE_METRIC_RETENTION_DAYS: {{ .Values.database.timescale.metricRetentionDays | quote }}
+  TIMESCALE_EVENT_RETENTION_DAYS: {{ .Values.database.timescale.eventRetentionDays | quote }}
+  TIMESCALE_COMPRESS_AFTER_DAYS: {{ .Values.database.timescale.compressAfterDays | quote }}
+  TIMESCALE_CHUNK_INTERVAL_DAYS: {{ .Values.database.timescale.chunkIntervalDays | quote }}
   FIRMWARE_STORAGE_PATH: "/var/lib/redfish-controller/firmware"
   CORS_ALLOWED_ORIGINS: {{ .Values.config.corsAllowedOrigins | quote }}

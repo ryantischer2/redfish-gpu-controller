@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     )
     explorer_max_depth: int = Field(8, validation_alias="EXPLORER_MAX_DEPTH")
     explorer_max_resources: int = Field(2000, validation_alias="EXPLORER_MAX_RESOURCES")
+    timescale_metric_retention_days: int = Field(90, validation_alias="TIMESCALE_METRIC_RETENTION_DAYS")
+    timescale_event_retention_days: int = Field(180, validation_alias="TIMESCALE_EVENT_RETENTION_DAYS")
+    timescale_compress_after_days: int = Field(7, validation_alias="TIMESCALE_COMPRESS_AFTER_DAYS")
+    timescale_chunk_interval_days: int = Field(1, validation_alias="TIMESCALE_CHUNK_INTERVAL_DAYS")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

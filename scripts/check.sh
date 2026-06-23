@@ -42,6 +42,8 @@ if command -v helm >/dev/null 2>&1; then
   rg -n "app.redfish_simulator:app" /tmp/redfish-controller-kind.yaml >/dev/null
   rg -n "containerPort: 8080" /tmp/redfish-controller-kind.yaml >/dev/null
   rg -n "path: /redfish/v1/" /tmp/redfish-controller-kind.yaml >/dev/null
+  rg -n "TIMESCALE_METRIC_RETENTION_DAYS" /tmp/redfish-controller-kind.yaml >/dev/null
+  rg -n "TIMESCALE_COMPRESS_AFTER_DAYS" /tmp/redfish-controller-kind.yaml >/dev/null
   rg -n "kind: NetworkPolicy" /tmp/redfish-controller-netpol.yaml >/dev/null
   rg -n "name: .*redfish-controller-api" /tmp/redfish-controller-netpol.yaml >/dev/null
   rg -n "component: migration" /tmp/redfish-controller-netpol.yaml >/dev/null
