@@ -2,8 +2,19 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from app.api.routes.agent import _artifact_response, _dashboard_response, _plan_response
+from app.api.deps import session_dep
+from app.api.routes.agent import (
+    FirmwareArtifactCreate,
+    _artifact_audit_payload,
+    _artifact_response,
+    _dashboard_response,
+    _plan_response,
+    router as agent_router,
+)
+from app.core.config import get_settings
 from app.models import DashboardDefinition, FirmwareArtifact, FirmwareUpdatePlan
 from app.models.domain import FirmwarePlanStatus
 from app.services.dashboard_service import DashboardValidationError, create_dashboard_draft, validate_dashboard_definition
@@ -79,9 +90,60 @@ def test_firmware_plan_response_includes_read_model_fields() -> None:
 
 
 def test_firmware_artifact_response_includes_source_metadata() -> None:
+    source_uri = "https://token:secret@firmware.example.invalid/dgx.bin?sig=abc123"
     artifact = FirmwareArtifact(
         id=uuid.uuid4(),
         tenant_id=uuid.uuid4(),
+        name="DGX GPU tray bundle",
+        version="24.09.1",
+        source_type="external_url",
+        source_uri=source_uri,
+        compatibility={
+            "component_class": "gpu_tray",
+            "source_uri": source_uri,
+            "constraints": [{"url": "https://secret.example.invalid/blob.bin"}],
+        },
+        updated_at=datetime(2026, 6, 22, tzinfo=UTC),
+    )
+
+    response = _artifact_response(artifact).model_dump()
+
+    assert response["id"] == artifact.id
+    assert response["name"] == "DGX GPU tray bundle"
+    assert response["source_type"] == "external_url"
+    assert response["source_summary"] == "external URL artifact"
+    assert "source_uri" not in response
+    assert source_uri not in str(response)
+    assert response["compatibility"]["component_class"] == "gpu_tray"
+    assert response["compatibility"]["source_uri"] == "[redacted]"
+    assert response["compatibility"]["constraints"][0]["url"] == "[redacted]"
+
+
+def test_firmware_artifact_audit_payload_redacts_source_uri() -> None:
+    source_uri = "pv://tenant-secure-volume/dgx.bin"
+    payload = FirmwareArtifactCreate(
+        name="DGX GPU tray bundle",
+        version="24.09.1",
+        source_type="persistent_volume",
+        source_uri=source_uri,
+        compatibility={"component_class": "gpu_tray", "repository_url": "https://secret.example.invalid"},
+    )
+
+    audit_payload = _artifact_audit_payload(payload)
+
+    assert audit_payload["source_summary"] == "persistent volume artifact"
+    assert "source_uri" not in audit_payload
+    assert source_uri not in str(audit_payload)
+    assert audit_payload["compatibility"]["repository_url"] == "[redacted]"
+
+
+def test_firmware_artifact_route_validates_limit_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEV_HEADER_AUTH_ENABLED", "true")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    artifact = FirmwareArtifact(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
         name="DGX GPU tray bundle",
         version="24.09.1",
         source_type="external_url",
@@ -89,11 +151,29 @@ def test_firmware_artifact_response_includes_source_metadata() -> None:
         compatibility={"component_class": "gpu_tray"},
         updated_at=datetime(2026, 6, 22, tzinfo=UTC),
     )
+    app = FastAPI()
+    app.include_router(agent_router, prefix="/api/v1")
 
-    response = _artifact_response(artifact)
+    class FakeSession:
+        async def scalars(self, _query):
+            return [artifact]
 
-    assert response["id"] == artifact.id
-    assert response["name"] == "DGX GPU tray bundle"
-    assert response["source_type"] == "external_url"
-    assert response["source_uri"].startswith("https://")
-    assert response["compatibility"]["component_class"] == "gpu_tray"
+    async def fake_session_dep():
+        yield FakeSession()
+
+    app.dependency_overrides[session_dep] = fake_session_dep
+    client = TestClient(app)
+    headers = {
+        "X-Tenant-ID": str(tenant_id),
+        "X-Permissions": "firmware:artifact:read",
+    }
+
+    ok_response = client.get("/api/v1/firmware/artifacts?limit=1", headers=headers)
+
+    assert ok_response.status_code == 200
+    assert ok_response.json()[0]["compatibility"]["component_class"] == "gpu_tray"
+    assert "source_uri" not in ok_response.json()[0]
+    for invalid_limit in ("0", "-1", "501"):
+        response = client.get(f"/api/v1/firmware/artifacts?limit={invalid_limit}", headers=headers)
+        assert response.status_code == 422
+    get_settings.cache_clear()

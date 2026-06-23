@@ -165,6 +165,16 @@ export type FirmwarePlan = {
   risk: string;
 };
 
+export type FirmwareArtifact = {
+  id: string;
+  name: string;
+  version: string;
+  sourceType: string;
+  sourceSummary: string;
+  compatibility: string[];
+  updatedAt: string;
+};
+
 type ApiFirmwarePlan = {
   id: string;
   status: string;
@@ -178,6 +188,16 @@ type ApiFirmwarePlan = {
     reasons?: string[];
     required_actions?: string[];
   };
+  updated_at: string;
+};
+
+type ApiFirmwareArtifact = {
+  id: string;
+  name: string;
+  version: string | null;
+  source_type: string;
+  source_summary: string;
+  compatibility: Record<string, unknown>;
   updated_at: string;
 };
 
@@ -468,7 +488,16 @@ export async function submitRedfishOperation(payload: {
 
 export async function loadControllerState() {
   const liveTenant = await hasLiveTenant();
-  const [endpointResponse, groups, jobs, auditLogs, dashboardDrafts, firmwarePlanResponse, agentPlanResponse] =
+  const [
+    endpointResponse,
+    groups,
+    jobs,
+    auditLogs,
+    dashboardDrafts,
+    firmwarePlanResponse,
+    firmwareArtifactResponse,
+    agentPlanResponse
+  ] =
     await Promise.all([
       apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
       apiGet<Group[]>("/api/v1/groups"),
@@ -476,12 +505,14 @@ export async function loadControllerState() {
       apiGet<AuditLog[]>("/api/v1/audit-logs?limit=25"),
       apiGet<ApiDashboardDefinition[]>("/api/v1/dashboards/drafts?limit=25"),
       apiGet<ApiFirmwarePlan[]>("/api/v1/firmware/plans?limit=25"),
+      apiGet<ApiFirmwareArtifact[]>("/api/v1/firmware/artifacts?limit=25"),
       apiGet<ApiAgentPlan[]>("/api/v1/agent/plans?limit=10")
     ]);
   const endpoints = Array.isArray(endpointResponse) ? endpointResponse : endpointResponse?.items;
   const liveCapabilitySnapshots = endpoints ? await loadCapabilitySnapshots(endpoints) : null;
   const liveGpuInventory = endpoints ? await loadGpuInventory(endpoints) : null;
   const liveFirmwarePlans = (firmwarePlanResponse ?? []).map(toFirmwarePlan);
+  const liveFirmwareArtifacts = (firmwareArtifactResponse ?? []).map(toFirmwareArtifact);
   const liveAgentPlans = (agentPlanResponse ?? []).map(toAgentSession);
 
   return {
@@ -492,6 +523,7 @@ export async function loadControllerState() {
     capabilitySnapshots: liveTenant ? liveCapabilitySnapshots ?? [] : demoCapabilitySnapshots,
     gpuInventory: liveTenant ? liveGpuInventory ?? [] : demoGpuInventory,
     firmwarePlans: liveTenant ? liveFirmwarePlans : demoFirmwarePlans,
+    firmwareArtifacts: liveTenant ? liveFirmwareArtifacts : demoFirmwareArtifacts,
     approvals: liveTenant ? liveFirmwarePlans.filter(isApprovalRequest).map(toApprovalRequest) : demoApprovals,
     dashboards: liveTenant ? (dashboardDrafts ?? []).map(toDashboardDefinition) : demoDashboards,
     auditLogs: auditLogs ?? [],
@@ -614,6 +646,32 @@ function toFirmwarePlan(plan: ApiFirmwarePlan): FirmwarePlan {
   };
 }
 
+function toFirmwareArtifact(artifact: ApiFirmwareArtifact): FirmwareArtifact {
+  const compatibility = Object.entries(artifact.compatibility ?? {})
+    .slice(0, 4)
+    .map(([key, value]) => `${key}: ${formatCompatibilityValue(value)}`);
+  return {
+    id: artifact.id,
+    name: artifact.name,
+    version: artifact.version ?? "unversioned",
+    sourceType: artifact.source_type.replaceAll("_", " "),
+    sourceSummary: artifact.source_summary,
+    compatibility: compatibility.length > 0 ? compatibility : ["compatibility pending"],
+    updatedAt: artifact.updated_at
+  };
+}
+
+function formatCompatibilityValue(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value.map(formatCompatibilityValue).join(", ");
+  }
+  if (value && typeof value === "object") {
+    const serialized = JSON.stringify(value);
+    return serialized.length > 80 ? `${serialized.slice(0, 77)}...` : serialized;
+  }
+  return String(value ?? "unknown");
+}
+
 function isApprovalRequest(plan: FirmwarePlan): boolean {
   return plan.status === "awaiting_approval";
 }
@@ -688,6 +746,18 @@ const demoFirmwarePlans: FirmwarePlan[] = [
     targets: 42,
     readiness: ["inventory fresh", "image checksum present", "maintenance window required"],
     risk: "warning"
+  }
+];
+
+const demoFirmwareArtifacts: FirmwareArtifact[] = [
+  {
+    id: "fw-artifact-1",
+    name: "DGX GPU tray bundle",
+    version: "24.09.1",
+    sourceType: "external url",
+    sourceSummary: "external URL artifact",
+    compatibility: ["component_class: gpu_tray", "platform: nvidia_dgx"],
+    updatedAt: "2026-06-10T15:18:00Z"
   }
 ];
 

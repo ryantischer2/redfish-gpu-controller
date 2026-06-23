@@ -32,6 +32,16 @@ class FirmwareArtifactCreate(BaseModel):
     compatibility: dict = Field(default_factory=dict)
 
 
+class FirmwareArtifactRead(BaseModel):
+    id: uuid.UUID
+    name: str
+    version: str | None
+    source_type: str
+    source_summary: str
+    compatibility: dict
+    updated_at: datetime
+
+
 class AgentPlanRead(BaseModel):
     id: uuid.UUID
     actor_user_id: uuid.UUID | None
@@ -140,30 +150,30 @@ async def create_firmware_update_plan(
     return _plan_response(plan)
 
 
-@router.get("/firmware/artifacts")
+@router.get("/firmware/artifacts", response_model=list[FirmwareArtifactRead])
 async def list_firmware_artifacts(
     _permission: None = Depends(require_permission("firmware:artifact:read")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
-    limit: int = 100,
-) -> list[dict]:
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[FirmwareArtifactRead]:
     result = await session.scalars(
         select(FirmwareArtifact)
         .where(FirmwareArtifact.tenant_id == tenant_id)
         .order_by(FirmwareArtifact.updated_at.desc(), FirmwareArtifact.name)
-        .limit(min(limit, 500))
+        .limit(limit)
     )
     return [_artifact_response(artifact) for artifact in result]
 
 
-@router.post("/firmware/artifacts")
+@router.post("/firmware/artifacts", response_model=FirmwareArtifactRead)
 async def create_firmware_artifact(
     payload: FirmwareArtifactCreate,
     _permission: None = Depends(require_permission("firmware:artifact:write")),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     actor_user_id: uuid.UUID | None = Depends(actor_user_id_dep),
     session: AsyncSession = Depends(session_dep),
-) -> dict:
+) -> FirmwareArtifactRead:
     artifact = FirmwareArtifact(tenant_id=tenant_id, **payload.model_dump())
     session.add(artifact)
     await session.flush()
@@ -175,7 +185,7 @@ async def create_firmware_artifact(
         resource_type="firmware_artifact",
         resource_id=str(artifact.id),
         sensitivity="high_risk",
-        after=payload.model_dump(mode="json"),
+        after=_artifact_audit_payload(payload),
     )
     await session.commit()
     await session.refresh(artifact)
@@ -277,16 +287,75 @@ def _dashboard_response(dashboard: DashboardDefinition) -> dict:
     }
 
 
-def _artifact_response(artifact: FirmwareArtifact) -> dict:
+def _artifact_response(artifact: FirmwareArtifact) -> FirmwareArtifactRead:
+    return FirmwareArtifactRead(
+        id=artifact.id,
+        name=artifact.name,
+        version=artifact.version,
+        source_type=artifact.source_type,
+        source_summary=_artifact_source_summary(artifact.source_type),
+        compatibility=_sanitize_artifact_compatibility(artifact.compatibility),
+        updated_at=artifact.updated_at,
+    )
+
+
+def _artifact_audit_payload(payload: FirmwareArtifactCreate) -> dict:
     return {
-        "id": artifact.id,
-        "name": artifact.name,
-        "version": artifact.version,
-        "source_type": artifact.source_type,
-        "source_uri": artifact.source_uri,
-        "compatibility": artifact.compatibility,
-        "updated_at": artifact.updated_at,
+        "name": payload.name,
+        "version": payload.version,
+        "source_type": payload.source_type,
+        "source_summary": _artifact_source_summary(payload.source_type),
+        "compatibility": _sanitize_artifact_compatibility(payload.compatibility),
     }
+
+
+def _artifact_source_summary(source_type: str) -> str:
+    if source_type == "persistent_volume":
+        return "persistent volume artifact"
+    return "external URL artifact"
+
+
+def _sanitize_artifact_compatibility(value: object) -> object:
+    if isinstance(value, dict):
+        sanitized = {}
+        for key, item in value.items():
+            if _is_sensitive_artifact_key(str(key)):
+                sanitized[str(key)] = "[redacted]"
+            else:
+                sanitized[str(key)] = _sanitize_artifact_compatibility(item)
+        return sanitized
+    if isinstance(value, list):
+        return [_sanitize_artifact_compatibility(item) for item in value]
+    if isinstance(value, str) and _looks_like_sensitive_artifact_value(value):
+        return "[redacted]"
+    return value
+
+
+def _is_sensitive_artifact_key(key: str) -> bool:
+    normalized = key.lower().replace("-", "_")
+    sensitive_terms = (
+        "credential",
+        "password",
+        "path",
+        "secret",
+        "source_uri",
+        "token",
+        "uri",
+        "url",
+    )
+    return any(term in normalized for term in sensitive_terms)
+
+
+def _looks_like_sensitive_artifact_value(value: str) -> bool:
+    normalized = value.lower()
+    return (
+        "://" in normalized
+        or normalized.startswith("/")
+        or normalized.startswith("pv:")
+        or "token=" in normalized
+        or "sig=" in normalized
+        or "signature=" in normalized
+    )
 
 
 def _agent_plan_response(plan: AgentPlan) -> AgentPlanRead:

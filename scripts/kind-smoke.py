@@ -437,6 +437,19 @@ def main() -> int:
             },
         )
         assert_true(firmware_artifact.get("id"), f"firmware artifact missing id: {firmware_artifact}")
+        artifacts = app.get("/api/v1/firmware/artifacts", params={"limit": 10})
+        matching_artifact = next(
+            (artifact for artifact in artifacts if artifact.get("id") == firmware_artifact["id"]),
+            None,
+        )
+        assert_true(
+            matching_artifact is not None,
+            f"firmware artifact was not visible in live artifact list: {artifacts}",
+        )
+        assert_true(
+            "source_uri" not in matching_artifact and matching_artifact.get("source_summary"),
+            f"firmware artifact list leaked raw source metadata: {matching_artifact}",
+        )
         firmware_plan = app.post(
             "/api/v1/firmware/plans",
             {

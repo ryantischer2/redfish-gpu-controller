@@ -31,6 +31,7 @@ export default async function Home() {
     capabilitySnapshots,
     gpuInventory,
     firmwarePlans,
+    firmwareArtifacts,
     approvals,
     dashboards,
     auditLogs,
@@ -413,6 +414,40 @@ export default async function Home() {
             </div>
 
             <div className="side-stack">
+              <div className="panel" id="firmware-artifacts">
+                <div className="panel-header">
+                  <h2>Firmware Artifacts</h2>
+                  <span className="subtle">{firmwareArtifacts.length} recent</span>
+                </div>
+                <div className="list">
+                  {firmwareArtifacts.length === 0 ? (
+                    <div className="list-row">
+                      <strong>No artifacts yet</strong>
+                      <span className="subtle">Create a firmware plan to register an external URL or persistent volume artifact.</span>
+                    </div>
+                  ) : (
+                    firmwareArtifacts.slice(0, 5).map((artifact) => (
+                      <div className="list-row" key={artifact.id}>
+                        <div className="row-title">
+                          <strong>{artifact.name}</strong>
+                          <span className="subtle">{artifact.version}</span>
+                        </div>
+                        <span className="subtle">
+                          {artifact.sourceType} · {artifact.sourceSummary}
+                        </span>
+                        <div className="chips">
+                          {artifact.compatibility.map((item) => (
+                            <span className="chip" key={`${artifact.id}-${item}`}>
+                              {item}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
               <div className="panel" id="approvals">
                 <div className="panel-header">
                   <h2>Approvals</h2>
