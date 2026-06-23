@@ -49,7 +49,32 @@ def test_operation_confirmation_token_round_trips_with_endpoint_order_insensitiv
     assert token.startswith("confirm.")
     assert confirmation.expires_at == expires_at
     assert confirmation.endpoint_ids == tuple(sorted(endpoint_ids, key=str))
+    assert confirmation.execution_enabled is False
     assert token not in token_fingerprint(token)
+
+
+def test_operation_confirmation_token_rejects_execution_mode_drift() -> None:
+    tenant_id = uuid.uuid4()
+    endpoint_id = uuid.uuid4()
+    token, _expires_at = create_operation_confirmation_token(
+        secret="test-secret",
+        tenant_id=tenant_id,
+        actor_user_id=None,
+        operation="virtual_media_attach",
+        endpoint_ids=[endpoint_id],
+        execution_enabled=False,
+    )
+
+    with pytest.raises(InvalidOperationConfirmation, match="execution mode"):
+        verify_operation_confirmation_token(
+            secret="test-secret",
+            token=token,
+            tenant_id=tenant_id,
+            actor_user_id=None,
+            operation="virtual_media_attach",
+            endpoint_ids=[endpoint_id],
+            execution_enabled=True,
+        )
 
 
 def test_operation_confirmation_token_rejects_guessable_legacy_value() -> None:

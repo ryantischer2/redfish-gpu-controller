@@ -23,6 +23,7 @@ class OperationConfirmation:
     actor_user_id: uuid.UUID | None
     endpoint_ids: tuple[uuid.UUID, ...]
     expires_at: datetime
+    execution_enabled: bool
 
 
 def create_operation_confirmation_token(
@@ -32,6 +33,7 @@ def create_operation_confirmation_token(
     actor_user_id: uuid.UUID | None,
     operation: str,
     endpoint_ids: list[uuid.UUID],
+    execution_enabled: bool = False,
     ttl: timedelta = timedelta(minutes=15),
 ) -> tuple[str, datetime]:
     expires_at = datetime.fromtimestamp(int((datetime.now(UTC) + ttl).timestamp()), tz=UTC)
@@ -40,6 +42,7 @@ def create_operation_confirmation_token(
         "actor_user_id": str(actor_user_id) if actor_user_id else None,
         "operation": operation,
         "endpoint_ids": sorted(str(endpoint_id) for endpoint_id in endpoint_ids),
+        "execution_enabled": execution_enabled,
         "expires_at": int(expires_at.timestamp()),
         "nonce": uuid.uuid4().hex,
     }
@@ -57,6 +60,7 @@ def verify_operation_confirmation_token(
     actor_user_id: uuid.UUID | None,
     operation: str,
     endpoint_ids: list[uuid.UUID],
+    execution_enabled: bool | None = None,
     now: datetime | None = None,
 ) -> OperationConfirmation:
     if not token:
@@ -74,6 +78,7 @@ def verify_operation_confirmation_token(
         payload_tenant_id = uuid.UUID(payload["tenant_id"])
         payload_actor_user_id = uuid.UUID(payload["actor_user_id"]) if payload.get("actor_user_id") else None
         payload_endpoint_ids = tuple(uuid.UUID(endpoint_id) for endpoint_id in payload["endpoint_ids"])
+        payload_execution_enabled = bool(payload["execution_enabled"])
         expires_at = datetime.fromtimestamp(int(payload["expires_at"]), tz=UTC)
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise InvalidOperationConfirmation("invalid confirmation token payload") from exc
@@ -86,6 +91,8 @@ def verify_operation_confirmation_token(
         or payload_endpoint_ids != expected_endpoint_ids
     ):
         raise InvalidOperationConfirmation("confirmation token does not match requested operation")
+    if execution_enabled is not None and payload_execution_enabled != execution_enabled:
+        raise InvalidOperationConfirmation("confirmation token does not match current execution mode")
     if expires_at <= (now or datetime.now(UTC)):
         raise InvalidOperationConfirmation("confirmation token expired")
 
@@ -95,6 +102,7 @@ def verify_operation_confirmation_token(
         actor_user_id=payload_actor_user_id,
         endpoint_ids=payload_endpoint_ids,
         expires_at=expires_at,
+        execution_enabled=payload_execution_enabled,
     )
 
 

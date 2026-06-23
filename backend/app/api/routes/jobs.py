@@ -168,6 +168,7 @@ async def create_operation_job(
             actor_user_id=actor_user_id,
             operation=payload.operation,
             endpoint_ids=payload.endpoint_ids,
+            execution_enabled=get_settings().redfish_operation_execution_enabled,
         )
     except InvalidOperationConfirmation as exc:
         await _audit_denied_operation(
@@ -341,6 +342,7 @@ async def preview_operation_job(
         actor_user_id=actor_user_id,
         operation=payload.operation,
         endpoint_ids=payload.endpoint_ids,
+        execution_enabled=settings.redfish_operation_execution_enabled,
     )
     await store_operation_confirmation(
         session,
