@@ -4,12 +4,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import optional_actor_user_id_dep, platform_admin_dep, require_permission, session_dep, tenant_id_dep
+from app.api.deps import (
+    AuthContext,
+    auth_context_dep,
+    optional_actor_user_id_dep,
+    platform_admin_dep,
+    require_permission,
+    session_dep,
+    tenant_id_dep,
+)
 from app.core.passwords import hash_password
 from app.models import AuditLog, EndpointGroup, Tenant, TenantMembership, User
 from app.schemas.auth import UserPasswordSet
 from app.schemas.tenants import AuditLogRead, TenantCreate, TenantMembershipCreate, TenantMembershipRead, TenantRead
 from app.services.audit import record_audit
+from app.services.endpoint_scope import visible_endpoint_ids
 
 router = APIRouter()
 
@@ -183,6 +192,7 @@ async def list_tenant_memberships(
 @router.get("/audit-logs", response_model=list[AuditLogRead])
 async def list_audit_logs(
     _permission: None = Depends(require_permission("audit:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=100, ge=1, le=500),
@@ -191,10 +201,16 @@ async def list_audit_logs(
         select(AuditLog)
         .where(AuditLog.tenant_id == tenant_id)
         .order_by(AuditLog.created_at.desc())
-        .limit(limit)
+        .limit(500)
     )
     result = await session.scalars(query)
-    return list(result)
+    visible_logs = await _audit_logs_visible_to_context(
+        session,
+        tenant_id=tenant_id,
+        logs=list(result),
+        auth_context=auth_context,
+    )
+    return visible_logs[:limit]
 
 
 def _membership_read(membership: TenantMembership, user: User) -> TenantMembershipRead:
@@ -224,3 +240,84 @@ def _parse_endpoint_group_ids(value: object) -> list[uuid.UUID]:
         except ValueError:
             continue
     return group_ids
+
+
+async def _audit_logs_visible_to_context(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    logs: list[AuditLog],
+    auth_context: AuthContext,
+) -> list[AuditLog]:
+    if auth_context.endpoint_group_ids is None:
+        return logs
+
+    referenced_endpoint_ids: set[uuid.UUID] = set()
+    for log in logs:
+        referenced_endpoint_ids.update(_audit_endpoint_ids(log))
+    visible_ids = await visible_endpoint_ids(
+        session,
+        tenant_id=tenant_id,
+        endpoint_ids=list(referenced_endpoint_ids),
+        endpoint_group_ids=auth_context.endpoint_group_ids,
+    )
+    return [
+        log
+        for log in logs
+        if _audit_log_visible_to_group_scope(log, auth_context.endpoint_group_ids, visible_ids)
+    ]
+
+
+def _audit_log_visible_to_group_scope(
+    log: AuditLog,
+    endpoint_group_ids: frozenset[uuid.UUID],
+    visible_endpoint_id_values: set[uuid.UUID],
+) -> bool:
+    group_ids = _audit_assigned_group_ids(log)
+    if group_ids:
+        return group_ids.issubset(endpoint_group_ids)
+    endpoint_ids = _audit_endpoint_ids(log)
+    return bool(endpoint_ids) and endpoint_ids.issubset(visible_endpoint_id_values)
+
+
+def _audit_endpoint_ids(log: AuditLog) -> set[uuid.UUID]:
+    endpoint_ids: set[uuid.UUID] = set()
+    if log.resource_type == "endpoint" and log.resource_id:
+        try:
+            endpoint_ids.add(uuid.UUID(log.resource_id))
+        except ValueError:
+            return set()
+    for payload in (log.before, log.after):
+        if isinstance(payload, dict):
+            endpoint_ids.update(_uuid_values(payload.get("endpoint_ids")))
+            endpoint_id = payload.get("endpoint_id")
+            if endpoint_id is not None:
+                endpoint_ids.update(_uuid_values([endpoint_id]))
+            details = payload.get("details")
+            if isinstance(details, dict):
+                endpoint_ids.update(_uuid_values(details.get("requested_endpoint_ids")))
+                endpoint_ids.update(_uuid_values(details.get("found_endpoint_ids")))
+    return endpoint_ids
+
+
+def _audit_assigned_group_ids(log: AuditLog) -> set[uuid.UUID]:
+    group_ids: set[uuid.UUID] = set()
+    for payload in (log.before, log.after):
+        if isinstance(payload, dict):
+            group_ids.update(_uuid_values(payload.get("assign_group_ids")))
+            group_id = payload.get("group_id")
+            if group_id is not None:
+                group_ids.update(_uuid_values([group_id]))
+    return group_ids
+
+
+def _uuid_values(values: object) -> set[uuid.UUID]:
+    if not isinstance(values, list):
+        return set()
+    parsed: set[uuid.UUID] = set()
+    for value in values:
+        try:
+            parsed.add(uuid.UUID(str(value)))
+        except ValueError:
+            return set()
+    return parsed

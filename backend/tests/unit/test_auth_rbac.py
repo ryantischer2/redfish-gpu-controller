@@ -6,11 +6,12 @@ import pytest
 from fastapi import HTTPException
 from jose import jwt
 
-from app.api.deps import auth_context_dep, platform_admin_dep, require_permission, tenant_id_dep
+from app.api.deps import AuthContext, auth_context_dep, platform_admin_dep, require_permission, tenant_id_dep
 from app.api.deps import _permissions_for_roles
 from app.api.routes.auth import login_for_access_token
 from app.core.config import get_settings
 from app.core.passwords import hash_password, verify_password
+from app.api.routes.tenants import _audit_logs_visible_to_context
 from app.models import AuditLog, Tenant, TenantMembership, User
 from app.models.domain import TenantStatus
 from app.schemas.auth import LoginRequest
@@ -66,6 +67,14 @@ class FakeLoginSession:
 
     async def commit(self):
         self.committed = True
+
+
+class VisibleAuditEndpointSession:
+    def __init__(self, endpoint_ids: set[uuid.UUID]) -> None:
+        self.endpoint_ids = endpoint_ids
+
+    async def scalars(self, _statement):
+        return list(self.endpoint_ids)
 
 
 def signed_access_token(*, tenant_id: uuid.UUID, user_id: uuid.UUID | None = None, overrides: dict | None = None) -> str:
@@ -293,6 +302,65 @@ def test_auth_context_rejects_suspended_tenant_for_existing_token() -> None:
 
     assert exc.value.status_code == 403
     assert exc.value.detail == "tenant is not active"
+
+
+def test_audit_log_scope_hides_cross_group_entries() -> None:
+    tenant_id = uuid.uuid4()
+    allowed_group_id = uuid.uuid4()
+    blocked_group_id = uuid.uuid4()
+    visible_endpoint_id = uuid.uuid4()
+    blocked_endpoint_id = uuid.uuid4()
+    logs = [
+        AuditLog(
+            tenant_id=tenant_id,
+            action="endpoint.update",
+            resource_type="endpoint",
+            resource_id=str(visible_endpoint_id),
+        ),
+        AuditLog(
+            tenant_id=tenant_id,
+            action="endpoint.update",
+            resource_type="endpoint",
+            resource_id=str(blocked_endpoint_id),
+        ),
+        AuditLog(
+            tenant_id=tenant_id,
+            action="job.discovery.create",
+            resource_type="job",
+            resource_id=str(uuid.uuid4()),
+            after={"assign_group_ids": [str(allowed_group_id)]},
+        ),
+        AuditLog(
+            tenant_id=tenant_id,
+            action="job.discovery.create",
+            resource_type="job",
+            resource_id=str(uuid.uuid4()),
+            after={"assign_group_ids": [str(blocked_group_id)]},
+        ),
+        AuditLog(
+            tenant_id=tenant_id,
+            action="tenant.membership.upsert",
+            resource_type="tenant_membership",
+            resource_id=str(uuid.uuid4()),
+        ),
+    ]
+    auth_context = AuthContext(
+        tenant_id=tenant_id,
+        actor_user_id=uuid.uuid4(),
+        permissions=frozenset({"audit:read"}),
+        endpoint_group_ids=frozenset({allowed_group_id}),
+    )
+
+    visible_logs = asyncio.run(
+        _audit_logs_visible_to_context(
+            VisibleAuditEndpointSession({visible_endpoint_id}),
+            tenant_id=tenant_id,
+            logs=logs,
+            auth_context=auth_context,
+        )
+    )
+
+    assert [log.action for log in visible_logs] == ["endpoint.update", "job.discovery.create"]
 
 
 def test_tenant_admin_membership_ignores_endpoint_group_scope() -> None:
