@@ -139,17 +139,20 @@ async def create_agent_plan(
 @router.get("/agent/plans", response_model=list[AgentPlanRead])
 async def list_agent_plans(
     _permission: None = Depends(require_permission("agent:plan:read")),
+    auth_context: AuthContext = Depends(auth_context_dep),
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=25, ge=1, le=100),
 ) -> list[AgentPlanRead]:
     if not get_settings().agent_enabled:
         raise HTTPException(status_code=403, detail="agent is disabled")
+    statement = select(AgentPlan).where(AgentPlan.tenant_id == tenant_id)
+    if not _can_read_tenant_agent_history(auth_context):
+        if auth_context.actor_user_id is None:
+            return []
+        statement = statement.where(AgentPlan.actor_user_id == auth_context.actor_user_id)
     result = await session.scalars(
-        select(AgentPlan)
-        .where(AgentPlan.tenant_id == tenant_id)
-        .order_by(AgentPlan.created_at.desc(), AgentPlan.id.desc())
-        .limit(limit)
+        statement.order_by(AgentPlan.created_at.desc(), AgentPlan.id.desc()).limit(limit)
     )
     return [_agent_plan_response(plan) for plan in result]
 
@@ -449,15 +452,42 @@ def _agent_plan_response(plan: AgentPlan) -> AgentPlanRead:
     return AgentPlanRead(
         id=plan.id,
         actor_user_id=plan.actor_user_id,
-        message=plan.message,
+        message=_agent_plan_message_summary(plan),
         intent=plan.intent,
         safe_to_execute=plan.safe_to_execute,
         requires_approval=plan.requires_approval,
         response=plan.response,
-        tool_calls=plan.tool_calls,
+        tool_calls=_agent_plan_tool_summaries(plan.tool_calls),
         policy=plan.policy,
         created_at=plan.created_at,
     )
+
+
+def _can_read_tenant_agent_history(auth_context: AuthContext) -> bool:
+    return (
+        auth_context.is_platform_admin
+        or "*" in auth_context.permissions
+        or "tenant_admin" in auth_context.roles
+    ) and auth_context.endpoint_group_ids is None
+
+
+def _agent_plan_message_summary(plan: AgentPlan) -> str:
+    return f"{plan.intent.replace('_', ' ')} request ({len(plan.message)} characters)"
+
+
+def _agent_plan_tool_summaries(tool_calls: object) -> list[dict]:
+    if not isinstance(tool_calls, list):
+        return []
+    summaries: list[dict] = []
+    for tool_call in tool_calls:
+        if not isinstance(tool_call, dict):
+            continue
+        summary = {"tool_name": str(tool_call.get("tool_name") or "unknown_tool")}
+        risk = tool_call.get("risk")
+        if isinstance(risk, str) and risk:
+            summary["risk"] = risk
+        summaries.append(summary)
+    return summaries
 
 
 def _reject_agent_context_mismatch(

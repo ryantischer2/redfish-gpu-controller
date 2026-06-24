@@ -1,15 +1,26 @@
 import asyncio
+import json
 import uuid
 from datetime import UTC, datetime
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 
 from app.agent.planner import plan_user_message
 from app.agent.tool_schemas import AgentMessageRequest
 from app.agent.tool_registry import AgentTool, ToolRegistry, UnsafeToolError, default_tool_registry
-from app.api.routes.agent import _agent_plan_response, _reject_agent_context_mismatch, create_agent_plan
+from app.api.deps import AuthContext
+from app.api.routes.agent import _agent_plan_response, _reject_agent_context_mismatch, create_agent_plan, list_agent_plans
 from app.models import AgentPlan, AuditLog
+
+
+class FakeScalarResult:
+    def __init__(self, values: list) -> None:
+        self._values = values
+
+    def __iter__(self):
+        return iter(self._values)
 
 
 class FakeAgentSession:
@@ -29,6 +40,21 @@ class FakeAgentSession:
 
     async def commit(self):
         self.committed = True
+
+
+class FakeAgentPlanListSession:
+    def __init__(self, values: list[AgentPlan]) -> None:
+        self.values = values
+        self.rendered_statement = ""
+
+    async def scalars(self, statement):
+        self.rendered_statement = str(
+            statement.compile(
+                dialect=postgresql.dialect(),
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+        return FakeScalarResult(self.values)
 
 
 def test_default_registry_exposes_no_arbitrary_http_or_sql_tools() -> None:
@@ -56,30 +82,65 @@ def test_ambiguous_production_firmware_request_fails_closed() -> None:
     assert plan.policy.severity == "blocker"
 
 
-def test_agent_plan_response_exposes_persisted_plan_metadata() -> None:
+def test_agent_plan_response_summarizes_history_without_raw_prompt_or_arguments() -> None:
     plan = AgentPlan(
         id=uuid.uuid4(),
         tenant_id=uuid.uuid4(),
         actor_user_id=uuid.uuid4(),
-        message="Find NVIDIA GPU systems",
-        intent="inventory_search",
+        message="Create a dashboard for secret rack token raw-token",
+        intent="dashboard_or_report",
         safe_to_execute=True,
         requires_approval=False,
-        response="I will search stored inventory for NVIDIA GPU systems.",
-        tool_calls=[{"tool_name": "search_inventory", "arguments": {"platform_class": "nvidia_gpu"}}],
+        response="I can draft a constrained dashboard/report definition for validation.",
+        tool_calls=[
+            {
+                "tool_name": "create_dashboard_draft",
+                "arguments": {"user_request": "secret rack token raw-token"},
+                "risk": "dashboard",
+            }
+        ],
         policy=None,
         created_at=datetime.now(UTC),
     )
 
     response = _agent_plan_response(plan)
+    rendered = json.dumps(response.model_dump(mode="json"))
 
     assert response.id == plan.id
     assert response.actor_user_id == plan.actor_user_id
-    assert response.message == "Find NVIDIA GPU systems"
-    assert response.intent == "inventory_search"
+    assert response.message == f"dashboard or report request ({len(plan.message)} characters)"
+    assert response.intent == "dashboard_or_report"
     assert response.safe_to_execute is True
     assert response.requires_approval is False
-    assert response.tool_calls[0]["tool_name"] == "search_inventory"
+    assert response.tool_calls == [{"tool_name": "create_dashboard_draft", "risk": "dashboard"}]
+    assert "raw-token" not in rendered
+    assert "user_request" not in rendered
+
+
+def test_group_scoped_agent_plan_list_filters_to_actor() -> None:
+    tenant_id = uuid.uuid4()
+    actor_user_id = uuid.uuid4()
+    session = FakeAgentPlanListSession([])
+    auth_context = AuthContext(
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        permissions=frozenset({"agent:plan:read"}),
+        endpoint_group_ids=frozenset({uuid.uuid4()}),
+    )
+
+    response = asyncio.run(
+        list_agent_plans(
+            _permission=None,
+            auth_context=auth_context,
+            tenant_id=tenant_id,
+            session=session,  # type: ignore[arg-type]
+            limit=25,
+        )
+    )
+
+    assert response == []
+    assert "agent_plans.actor_user_id" in session.rendered_statement
+    assert str(actor_user_id) in session.rendered_statement
 
 
 def test_create_agent_plan_persists_plan_and_sanitized_audit() -> None:
