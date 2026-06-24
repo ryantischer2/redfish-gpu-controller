@@ -9,6 +9,7 @@ Use this checklist for the local Kind handoff pass before testing against real B
 - Open `http://127.0.0.1:3001/`.
 - Use local setup with platform token `local-kind-platform-admin-token`.
 - Confirm the auth panel changes from demo data to a live tenant and shows `tenant_admin`.
+- Run the browser smoke pass with `./scripts/kind-ui-e2e.sh`.
 
 ## Inventory And Navigation
 
@@ -87,3 +88,4 @@ Use this checklist for the local Kind handoff pass before testing against real B
 - Confirm page render remains usable with thousands of loaded endpoints.
 - Run `./scripts/check.sh` after any code or chart change.
 - Run `./scripts/kind-smoke.py` against the live Kind port-forward before handing off.
+- Run `./scripts/kind-ui-e2e.sh` against the live Kind port-forward before handing off UI changes.

@@ -155,6 +155,13 @@ jobs:
           KEEP_PORT_FORWARDS: "false"
           WAIT_TIMEOUT: 10m
         run: ./scripts/kind-dev.sh
+      - name: Run Kind UI e2e tests
+        env:
+          CLUSTER_NAME: redfish-ci-${{ github.run_id }}
+          INSTALL_PLAYWRIGHT_BROWSERS: "true"
+        run: |
+          npm ci --prefix frontend
+          ./scripts/kind-ui-e2e.sh
       - name: Cleanup Kind cluster
         if: always()
         env:
