@@ -1,11 +1,60 @@
 import uuid
+import re
 from datetime import datetime
 from typing import Literal
+from urllib.parse import parse_qsl, urlparse
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.domain import EndpointStatus
 from app.schemas.common import OrmModel
+
+_SENSITIVE_LABEL_KEY_FRAGMENTS = (
+    "authorization",
+    "bearer",
+    "credential",
+    "password",
+    "pem",
+    "private_key",
+    "secret",
+    "token",
+)
+_PEM_BLOCK_RE = re.compile(r"-----BEGIN [A-Z0-9 ]+-----")
+
+
+def validate_public_labels(labels: dict) -> dict:
+    _validate_public_label_value(labels)
+    return labels
+
+
+def _validate_public_label_value(value: object, *, key: str | None = None) -> None:
+    if key and _is_sensitive_label_key(key):
+        raise ValueError("labels cannot contain secret-like keys")
+    if isinstance(value, dict):
+        for item_key, item_value in value.items():
+            _validate_public_label_value(item_value, key=str(item_key))
+        return
+    if isinstance(value, list):
+        for item in value:
+            _validate_public_label_value(item)
+        return
+    if isinstance(value, str):
+        if _PEM_BLOCK_RE.search(value) or _url_contains_secret(value):
+            raise ValueError("labels cannot contain secret-like values")
+
+
+def _is_sensitive_label_key(key: str) -> bool:
+    normalized = key.lower().replace("-", "_")
+    return any(fragment in normalized for fragment in _SENSITIVE_LABEL_KEY_FRAGMENTS)
+
+
+def _url_contains_secret(value: str) -> bool:
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https", "ftp", "sftp"}:
+        return False
+    if parsed.username or parsed.password:
+        return True
+    return any(_is_sensitive_label_key(query_key) for query_key, _query_value in parse_qsl(parsed.query, keep_blank_values=True))
 
 
 class EndpointCreate(BaseModel):
@@ -17,6 +66,11 @@ class EndpointCreate(BaseModel):
     group_ids: list[uuid.UUID] = Field(default_factory=list)
     labels: dict = Field(default_factory=dict)
 
+    @field_validator("labels")
+    @classmethod
+    def reject_sensitive_labels(cls, labels: dict) -> dict:
+        return validate_public_labels(labels)
+
 
 class EndpointUpdate(BaseModel):
     hostname: str | None = None
@@ -26,6 +80,11 @@ class EndpointUpdate(BaseModel):
     verify_tls: bool | None = None
     group_ids: list[uuid.UUID] | None = None
     labels: dict | None = None
+
+    @field_validator("labels")
+    @classmethod
+    def reject_sensitive_labels(cls, labels: dict | None) -> dict | None:
+        return validate_public_labels(labels) if labels is not None else None
 
 
 class EndpointRead(OrmModel):
@@ -59,6 +118,11 @@ class GroupCreate(BaseModel):
     description: str | None = None
     source: str = "manual"
     labels: dict = Field(default_factory=dict)
+
+    @field_validator("labels")
+    @classmethod
+    def reject_sensitive_labels(cls, labels: dict) -> dict:
+        return validate_public_labels(labels)
 
 
 class GroupRead(OrmModel):

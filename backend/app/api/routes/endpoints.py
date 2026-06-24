@@ -32,6 +32,7 @@ from app.schemas.endpoints import (
     GroupRead,
     TrustBundleCreate,
     TrustBundleRead,
+    validate_public_labels,
 )
 from app.schemas.jobs import CsvImportPreview, CsvImportResult
 from app.services.audit import record_audit
@@ -1117,7 +1118,7 @@ def _parse_labels(raw: str) -> dict:
     parsed = json.loads(raw)
     if not isinstance(parsed, dict):
         raise ValueError("labels must be a JSON object")
-    return parsed
+    return validate_public_labels(parsed)
 
 
 def _parse_port(raw: str) -> int:

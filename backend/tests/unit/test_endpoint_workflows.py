@@ -32,7 +32,7 @@ from app.api.routes.endpoints import (
 from app.core.config import get_settings
 from app.core.crypto import encrypt_secret
 from app.models import Credential, Endpoint, EndpointGroup, TrustBundle
-from app.schemas.endpoints import CredentialCreate, EndpointCreate
+from app.schemas.endpoints import CredentialCreate, EndpointCreate, EndpointUpdate, GroupCreate
 from app.services.credentials import preview_credential_for_endpoint, resolve_credential_for_endpoint
 
 
@@ -271,6 +271,14 @@ def test_csv_import_parser_rejects_invalid_labels() -> None:
         _parse_labels("[1,2,3]")
 
 
+def test_csv_import_parser_rejects_secret_like_labels() -> None:
+    with pytest.raises(ValueError, match="secret-like keys"):
+        _parse_labels('{"token":"raw-token"}')
+
+    with pytest.raises(ValueError, match="secret-like values"):
+        _parse_labels('{"image_url":"https://redfish:pass@example.test/boot.iso"}')
+
+
 def test_csv_import_preview_plan_reports_create_and_update_counts() -> None:
     tenant_id = uuid.uuid4()
     group = EndpointGroup(id=uuid.uuid4(), tenant_id=tenant_id, name="rack-a")
@@ -377,6 +385,22 @@ def test_csv_preview_token_is_bound_to_uploaded_content() -> None:
 def test_endpoint_and_credential_write_schemas_reject_ambiguous_values() -> None:
     with pytest.raises(ValueError, match="scheme"):
         EndpointCreate(hostname="bmc-1", address="10.0.0.10", scheme="ftp")
+
+    with pytest.raises(ValueError, match="secret-like keys"):
+        EndpointCreate(hostname="bmc-1", address="10.0.0.10", labels={"password": "raw"})
+
+    with pytest.raises(ValueError, match="secret-like values"):
+        EndpointCreate(
+            hostname="bmc-1",
+            address="10.0.0.10",
+            labels={"repository": "https://images.example.test/boot.iso?token=raw"},
+        )
+
+    with pytest.raises(ValueError, match="secret-like keys"):
+        EndpointUpdate(labels={"nested": {"secret": "raw"}})
+
+    with pytest.raises(ValueError, match="secret-like keys"):
+        GroupCreate(name="rack-a", labels={"credential_id": "raw"})
 
     with pytest.raises(ValueError, match="not both group and endpoint"):
         CredentialCreate(
