@@ -17,7 +17,7 @@ from app.core.passwords import hash_password
 from app.models import AuditLog, EndpointGroup, Tenant, TenantMembership, User
 from app.schemas.auth import UserPasswordSet
 from app.schemas.tenants import AuditLogRead, TenantCreate, TenantMembershipCreate, TenantMembershipRead, TenantRead
-from app.services.audit import record_audit
+from app.services.audit import record_audit, redacted_audit_payload
 from app.services.endpoint_scope import visible_endpoint_ids
 
 router = APIRouter()
@@ -196,7 +196,7 @@ async def list_audit_logs(
     tenant_id: uuid.UUID = Depends(tenant_id_dep),
     session: AsyncSession = Depends(session_dep),
     limit: int = Query(default=100, ge=1, le=500),
-) -> list[AuditLog]:
+) -> list[AuditLogRead]:
     query: Select[tuple[AuditLog]] = (
         select(AuditLog)
         .where(AuditLog.tenant_id == tenant_id)
@@ -210,7 +210,24 @@ async def list_audit_logs(
         logs=list(result),
         auth_context=auth_context,
     )
-    return visible_logs[:limit]
+    return [_audit_log_read(log) for log in visible_logs[:limit]]
+
+
+def _audit_log_read(log: AuditLog) -> AuditLogRead:
+    return AuditLogRead(
+        id=log.id,
+        tenant_id=log.tenant_id,
+        actor_user_id=log.actor_user_id,
+        action=log.action,
+        resource_type=log.resource_type,
+        resource_id=log.resource_id,
+        sensitivity=log.sensitivity,
+        before=redacted_audit_payload(log.before),
+        after=redacted_audit_payload(log.after),
+        result=log.result,
+        ip_address=log.ip_address,
+        created_at=log.created_at,
+    )
 
 
 def _membership_read(membership: TenantMembership, user: User) -> TenantMembershipRead:

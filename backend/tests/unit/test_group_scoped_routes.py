@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import UTC, datetime
 
@@ -425,3 +426,54 @@ def test_group_scoped_audit_route_hides_out_of_scope_logs() -> None:
 
     assert response.status_code == 200
     assert [item["resource_id"] for item in response.json()] == ["visible"]
+
+
+def test_audit_route_redacts_sensitive_payload_values() -> None:
+    tenant_id = uuid.uuid4()
+    group_id = uuid.uuid4()
+    visible_endpoint_id = uuid.uuid4()
+    raw_image_url = "https://redfish:image-pass@images.example.test/boot.iso?token=raw-token"
+    raw_pem = "-----BEGIN CERTIFICATE-----\nraw-certificate\n-----END CERTIFICATE-----"
+    audit_log = AuditLog(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        action="job.operation.create",
+        resource_type="job",
+        resource_id="visible",
+        result="succeeded",
+        sensitivity="secret",
+        before={"password": "old-password"},
+        after={
+            "endpoint_ids": [str(visible_endpoint_id)],
+            "image": raw_image_url,
+            "confirmation_token": "approve-operation",
+            "parameters": {
+                "execution_parameters_encrypted": "ciphertext",
+                "pem_bundle": raw_pem,
+            },
+        },
+        created_at=NOW,
+    )
+    session = ScopedRouteSession(scalar_results=[[audit_log], [visible_endpoint_id]])
+    app = app_with_session(
+        tenants_router,
+        session=session,
+        tenant_id=tenant_id,
+        group_id=group_id,
+        permission="audit:read",
+    )
+
+    response = TestClient(app).get("/api/v1/audit-logs", headers=scoped_headers(tenant_id, "audit:read"))
+
+    assert response.status_code == 200
+    [payload] = response.json()
+    rendered = json.dumps(payload)
+    assert str(visible_endpoint_id) in rendered
+    assert "redfish:image-pass" not in rendered
+    assert "raw-token" not in rendered
+    assert "approve-operation" not in rendered
+    assert "old-password" not in rendered
+    assert "ciphertext" not in rendered
+    assert "raw-certificate" not in rendered
+    assert payload["after"]["image"]["redacted"] is True
+    assert payload["after"]["image"]["hostname"] == "images.example.test"
