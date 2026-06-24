@@ -10,6 +10,7 @@ A multi-tenant production web application for centrally managing Redfish endpoin
 - Celery worker scaffold for subnet discovery jobs.
 - Alembic schema with TimescaleDB hypertables for telemetry and events.
 - Helm chart with API, frontend, worker, scheduler, Redis, TimescaleDB, firmware PVC, ingress, secrets, migration hook, and an opt-in Redfish simulator for Kind testing.
+- Marketing assets in [docs/marketing](docs/marketing), plus a web-ready marketing page at `/marketing` in the frontend.
 
 ## Local Backend
 

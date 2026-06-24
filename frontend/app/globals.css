@@ -569,3 +569,352 @@ th {
     grid-template-columns: 1fr;
   }
 }
+
+.marketing-shell {
+  min-height: 100vh;
+  background: #f4f6f8;
+  color: #17202a;
+}
+
+.marketing-hero {
+  min-height: 88vh;
+  display: grid;
+  align-content: space-between;
+  padding: 24px clamp(18px, 4vw, 56px) 52px;
+  color: #ffffff;
+  background:
+    linear-gradient(90deg, rgba(13, 18, 28, 0.88), rgba(13, 18, 28, 0.66) 42%, rgba(13, 18, 28, 0.2)),
+    url("/marketing-console.png") center / cover no-repeat,
+    #121a25;
+}
+
+.marketing-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.marketing-wordmark,
+.marketing-nav-actions a {
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.marketing-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.marketing-nav-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.marketing-nav-actions a {
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.26);
+}
+
+.hero-copy {
+  max-width: 790px;
+  padding-top: 12vh;
+  display: grid;
+  gap: 18px;
+}
+
+.eyebrow {
+  margin: 0;
+  color: #d97706;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+
+.hero-copy h1 {
+  margin: 0;
+  font-size: clamp(52px, 8vw, 104px);
+  line-height: 0.96;
+  letter-spacing: 0;
+}
+
+.hero-lede {
+  margin: 0;
+  max-width: 700px;
+  font-size: clamp(22px, 3vw, 36px);
+  line-height: 1.18;
+  font-weight: 700;
+}
+
+.hero-body {
+  margin: 0;
+  max-width: 650px;
+  color: #e5e7eb;
+  font-size: 18px;
+  line-height: 1.55;
+}
+
+.hero-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.marketing-button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px;
+  border: 1px solid #c7d2df;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #17202a;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.marketing-button.primary {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+
+.marketing-band,
+.marketing-section,
+.marketing-cta {
+  padding: 42px clamp(18px, 4vw, 56px);
+}
+
+.proof-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: #101820;
+  color: #ffffff;
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
+
+.proof-strip div {
+  min-height: 120px;
+  display: grid;
+  gap: 10px;
+  align-content: center;
+  padding: 22px;
+  background: #17202a;
+}
+
+.proof-strip strong {
+  font-size: 20px;
+}
+
+.proof-strip span {
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.marketing-section {
+  max-width: 1240px;
+  margin: 0 auto;
+}
+
+.problem-section,
+.feature-layout,
+.architecture-section,
+.marketing-cta {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: clamp(24px, 5vw, 72px);
+  align-items: start;
+}
+
+.marketing-section h2,
+.marketing-cta h2 {
+  margin: 8px 0 0;
+  font-size: clamp(30px, 4vw, 54px);
+  line-height: 1.06;
+  letter-spacing: 0;
+}
+
+.marketing-section p,
+.marketing-cta p {
+  margin: 0;
+  color: #465362;
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+.pillar-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.marketing-panel {
+  min-height: 240px;
+  border: 1px solid #d6dee8;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 24px;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  box-shadow: 0 16px 36px rgba(23, 32, 42, 0.07);
+}
+
+.marketing-panel svg,
+.capability-row svg,
+.audience-item svg,
+.architecture-steps svg {
+  color: #0f766e;
+  flex: 0 0 auto;
+}
+
+.marketing-panel h3 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.marketing-panel p {
+  font-size: 16px;
+}
+
+.capability-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.capability-row,
+.audience-item {
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid #d6dee8;
+  color: #17202a;
+  line-height: 1.4;
+}
+
+.audience-section {
+  display: grid;
+  gap: 24px;
+}
+
+.section-heading {
+  max-width: 760px;
+}
+
+.audience-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 28px;
+}
+
+.architecture-section {
+  border-top: 1px solid #d6dee8;
+  border-bottom: 1px solid #d6dee8;
+}
+
+.architecture-steps {
+  display: grid;
+  gap: 12px;
+}
+
+.architecture-steps div {
+  min-height: 112px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 12px;
+  align-content: center;
+  padding: 18px;
+  background: #ffffff;
+  border: 1px solid #d6dee8;
+  border-radius: 8px;
+}
+
+.architecture-steps strong,
+.architecture-steps span {
+  grid-column: 2;
+}
+
+.architecture-steps span {
+  color: #465362;
+  line-height: 1.45;
+}
+
+.marketing-cta {
+  max-width: 1240px;
+  margin: 0 auto;
+  align-items: center;
+}
+
+.marketing-cta .marketing-button {
+  justify-self: end;
+}
+
+@media (max-width: 900px) {
+  .marketing-hero {
+    min-height: 86vh;
+    background-position: 58% center;
+  }
+
+  .marketing-nav,
+  .problem-section,
+  .feature-layout,
+  .architecture-section,
+  .marketing-cta {
+    grid-template-columns: 1fr;
+  }
+
+  .marketing-nav {
+    display: grid;
+  }
+
+  .proof-strip,
+  .pillar-grid,
+  .capability-list,
+  .audience-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .marketing-cta .marketing-button {
+    justify-self: start;
+  }
+}
+
+@media (max-width: 540px) {
+  .marketing-hero {
+    padding: 18px 16px 40px;
+    background:
+      linear-gradient(90deg, rgba(13, 18, 28, 0.94), rgba(13, 18, 28, 0.82)),
+      url("/marketing-console.png") 55% center / cover no-repeat,
+      #121a25;
+  }
+
+  .hero-copy {
+    padding-top: 8vh;
+  }
+
+  .hero-copy h1 {
+    font-size: 48px;
+  }
+
+  .marketing-button,
+  .marketing-nav-actions a {
+    width: 100%;
+  }
+}
