@@ -14,6 +14,7 @@ from app.api.deps import session_dep
 from app.api.routes.endpoints import (
     EndpointCsvUpload,
     _credential_list_query,
+    _credential_preview_read,
     _create_csv_preview_token,
     _decode_endpoint_cursor,
     _encode_endpoint_cursor,
@@ -33,7 +34,7 @@ from app.core.config import get_settings
 from app.core.crypto import encrypt_secret
 from app.models import Credential, Endpoint, EndpointGroup, TrustBundle
 from app.schemas.endpoints import CredentialCreate, EndpointCreate, EndpointUpdate, GroupCreate
-from app.services.credentials import preview_credential_for_endpoint, resolve_credential_for_endpoint
+from app.services.credentials import CredentialPreview, preview_credential_for_endpoint, resolve_credential_for_endpoint
 
 
 VALID_TEST_CA_PEM = """-----BEGIN CERTIFICATE-----
@@ -518,6 +519,46 @@ def test_credential_preview_does_not_return_decrypted_secret_material() -> None:
     assert preview.password_configured is True
     assert "user-endpoint" not in serialized
     assert "secret-endpoint" not in serialized
+
+
+def test_group_scoped_credential_preview_hides_tenant_credential_identity() -> None:
+    credential_id = uuid.uuid4()
+    endpoint_id = uuid.uuid4()
+    group_scoped_context = AuthContext(
+        tenant_id=uuid.uuid4(),
+        actor_user_id=uuid.uuid4(),
+        permissions=frozenset({"credential:preview"}),
+        endpoint_group_ids=frozenset({uuid.uuid4()}),
+    )
+    unscoped_context = AuthContext(
+        tenant_id=group_scoped_context.tenant_id,
+        actor_user_id=group_scoped_context.actor_user_id,
+        permissions=frozenset({"*"}),
+        endpoint_group_ids=None,
+    )
+    preview = CredentialPreview(
+        endpoint_id=endpoint_id,
+        resolved=True,
+        credential_id=credential_id,
+        credential_name="Tenant default BMC",
+        scope="tenant",
+        priority=10,
+        can_decrypt=True,
+        username_configured=True,
+        password_configured=True,
+    )
+
+    scoped_response = _credential_preview_read(preview, group_scoped_context)
+    unscoped_response = _credential_preview_read(preview, unscoped_context)
+
+    assert scoped_response.resolved is True
+    assert scoped_response.scope == "tenant"
+    assert scoped_response.credential_id is None
+    assert scoped_response.credential_name is None
+    assert scoped_response.priority is None
+    assert scoped_response.can_decrypt is True
+    assert unscoped_response.credential_id == credential_id
+    assert unscoped_response.credential_name == "Tenant default BMC"
 
 
 def test_credential_list_route_returns_redacted_metadata_and_validates_limit(monkeypatch: pytest.MonkeyPatch) -> None:

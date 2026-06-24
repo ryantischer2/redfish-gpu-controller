@@ -36,7 +36,7 @@ from app.schemas.endpoints import (
 )
 from app.schemas.jobs import CsvImportPreview, CsvImportResult
 from app.services.audit import record_audit
-from app.services.credentials import preview_credential_for_endpoint
+from app.services.credentials import CredentialPreview, preview_credential_for_endpoint
 from app.services.inventory_persistence import persist_exploration_result
 from app.services.trust import validate_ca_pem_bundle
 
@@ -276,7 +276,7 @@ async def preview_endpoint_credential(
         },
     )
     await session.commit()
-    return CredentialPreviewRead(**preview.__dict__)
+    return _credential_preview_read(preview, auth_context)
 
 
 @router.post("/credentials", response_model=CredentialRead)
@@ -809,6 +809,18 @@ def _trust_bundle_read(bundle: TrustBundle) -> TrustBundleRead:
         created_at=bundle.created_at,
         updated_at=bundle.updated_at,
     )
+
+
+def _credential_preview_read(preview: CredentialPreview, auth_context: AuthContext) -> CredentialPreviewRead:
+    payload = dict(preview.__dict__)
+    if auth_context.endpoint_group_ids is not None and preview.scope == "tenant":
+        payload.update(
+            credential_id=None,
+            credential_name=None,
+            group_id=None,
+            priority=None,
+        )
+    return CredentialPreviewRead(**payload)
 
 
 def _request_has_permission(
