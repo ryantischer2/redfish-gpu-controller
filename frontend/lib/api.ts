@@ -20,6 +20,15 @@ type EndpointPage = {
   page_size: number;
 };
 
+export type EndpointInventory = {
+  items: Endpoint[];
+  loaded: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+  pageSize: number;
+  loadLimit: number;
+};
+
 export type Group = {
   id: string;
   name: string;
@@ -344,6 +353,8 @@ export type ControllerSession = {
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 const tenantId = process.env.NEXT_PUBLIC_DEMO_TENANT_ID ?? "";
 const apiToken = process.env.REDFISH_API_TOKEN ?? "";
+const endpointPageSize = 1000;
+const endpointLoadLimit = 5000;
 const accessTokenCookie = "redfish_access_token";
 const sessionTenantCookie = "redfish_tenant_id";
 const sessionUserCookie = "redfish_user_id";
@@ -623,7 +634,7 @@ export async function submitRedfishOperation(payload: {
 export async function loadControllerState() {
   const liveTenant = await hasLiveTenant();
   const [
-    endpointResponse,
+    endpointInventory,
     groups,
     credentials,
     trustBundles,
@@ -636,7 +647,7 @@ export async function loadControllerState() {
     agentPlanResponse
   ] =
     await Promise.all([
-      apiGet<Endpoint[] | EndpointPage>("/api/v1/endpoints?page_size=1000"),
+      loadEndpointInventory(),
       apiGet<Group[]>("/api/v1/groups"),
       apiGetOptional<ApiCredentialRecord[]>("/api/v1/credentials?limit=100", [403]),
       apiGetOptional<ApiTrustBundleRecord[]>("/api/v1/trust-bundles?limit=100", [403]),
@@ -648,7 +659,7 @@ export async function loadControllerState() {
       apiGet<ApiFirmwareArtifact[]>("/api/v1/firmware/artifacts?limit=25"),
       apiGetOptional<ApiAgentPlan[]>("/api/v1/agent/plans?limit=10", [403])
     ]);
-  const endpoints = Array.isArray(endpointResponse) ? endpointResponse : endpointResponse?.items;
+  const endpoints = endpointInventory?.items;
   const liveCapabilitySnapshots = endpoints ? await loadCapabilitySnapshots(endpoints) : null;
   const liveGpuInventory = endpoints ? await loadGpuInventory(endpoints) : null;
   const liveFirmwarePlans = (firmwarePlanResponse ?? []).map(toFirmwarePlan);
@@ -675,12 +686,20 @@ export async function loadControllerState() {
     dashboards: liveTenant ? (dashboardDrafts ?? []).map(toDashboardDefinition) : demoDashboards,
     auditLogs: auditLogs ?? [],
     redfishEvents: liveTenant ? (redfishEvents ?? []).map(toRedfishEvent) : demoRedfishEvents,
-    usingDemoData: !liveTenant
+    usingDemoData: !liveTenant,
+    endpointInventory: endpointInventory ?? {
+      items: demoEndpoints,
+      loaded: demoEndpoints.length,
+      hasMore: false,
+      nextCursor: null,
+      pageSize: endpointPageSize,
+      loadLimit: endpointLoadLimit
+    }
   };
 }
 
 export async function loadEndpointDetail(endpointId: string) {
-  const endpoint = await apiGet<Endpoint>(`/api/v1/endpoints/${endpointId}`);
+  const endpoint = await apiGetOptional<Endpoint>(`/api/v1/endpoints/${endpointId}`, [404]);
   if (!endpoint) {
     return null;
   }
@@ -692,6 +711,45 @@ export async function loadEndpointDetail(endpointId: string) {
     endpoint,
     snapshots: (snapshots ?? []).map((snapshot) => toCapabilitySnapshot(snapshot, endpoint)),
     resources: resources ?? []
+  };
+}
+
+async function loadEndpointInventory(): Promise<EndpointInventory | null> {
+  if (!(await hasLiveTenant())) {
+    return null;
+  }
+
+  const items: Endpoint[] = [];
+  let cursor: string | null = null;
+  let hasMore = false;
+
+  do {
+    const query = new URLSearchParams({ page_size: String(endpointPageSize) });
+    if (cursor) {
+      query.set("cursor", cursor);
+    }
+    const response = await apiGet<Endpoint[] | EndpointPage>(`/api/v1/endpoints?${query.toString()}`);
+    if (!response) {
+      break;
+    }
+    if (Array.isArray(response)) {
+      items.push(...response);
+      cursor = null;
+      hasMore = false;
+    } else {
+      items.push(...response.items);
+      cursor = response.next_cursor;
+      hasMore = Boolean(cursor);
+    }
+  } while (cursor && items.length < endpointLoadLimit);
+
+  return {
+    items,
+    loaded: items.length,
+    hasMore,
+    nextCursor: cursor,
+    pageSize: endpointPageSize,
+    loadLimit: endpointLoadLimit
   };
 }
 

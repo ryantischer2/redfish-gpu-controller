@@ -286,6 +286,14 @@ textarea {
   font-size: 16px;
 }
 
+.panel-note {
+  border-bottom: 1px solid var(--line);
+  background: #f8fafc;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 10px 14px;
+}
+
 .subtle {
   color: var(--muted);
   font-size: 13px;

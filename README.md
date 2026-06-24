@@ -85,6 +85,8 @@ Once signed in, the UI supports the local test path:
 7. Preview and submit advisory Redfish operations.
 8. Check jobs and audit records from the dashboard.
 
+Use [docs/testing-checklist.md](docs/testing-checklist.md) for the full manual handoff pass, including RBAC, negative cases, audit/event assertions, and scale checks.
+
 After `./scripts/kind-dev.sh` is running with its default local port-forwards,
 rerun the same readiness path from the command line:
 

@@ -39,6 +39,7 @@ export default async function Home() {
     dashboards,
     auditLogs,
     redfishEvents,
+    endpointInventory,
     usingDemoData
   } = await loadControllerState();
   const session = await getControllerSession();
@@ -155,6 +156,10 @@ export default async function Home() {
               <div className="panel-header">
                 <h2>Endpoints</h2>
                 <div className="toolbar">
+                  <span className="subtle">
+                    loaded {endpointInventory.loaded.toLocaleString()}
+                    {endpointInventory.hasMore ? ` of at least ${endpointInventory.loadLimit.toLocaleString()}` : ""}
+                  </span>
                   {canRunRedfishOperations ? (
                     <a className="button" href="#redfish-operation" title="Run a bulk Redfish operation">
                       <Boxes size={16} /> Bulk Action
@@ -167,6 +172,12 @@ export default async function Home() {
                   ) : null}
                 </div>
               </div>
+              {endpointInventory.hasMore ? (
+                <div className="panel-note">
+                  Endpoint list reached the UI testing cap. Use search/API exports or paste endpoint UUIDs in workflow
+                  forms to target endpoints outside the loaded window.
+                </div>
+              ) : null}
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -571,7 +582,7 @@ export default async function Home() {
                 </div>
               </div>
 
-              <div className="panel" id="dashboard-draft">
+              <div className="panel" id="dashboard-reports">
                 <div className="panel-header">
                   <h2>Dashboards & Reports</h2>
                   <span className="subtle">Constrained DSL</span>

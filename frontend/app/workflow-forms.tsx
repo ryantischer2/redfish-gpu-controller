@@ -122,6 +122,8 @@ export function WorkflowForms({
     initialOperationActionState
   );
   const preview = operationPreviewState.preview;
+  const visibleOperationEndpoints = endpoints.slice(0, 50);
+  const visibleFirmwareEndpoints = endpoints.slice(0, 50);
   const hasWriteWorkflow =
     canRunRedfishOperations ||
     canWriteEndpoints ||
@@ -201,7 +203,7 @@ export function WorkflowForms({
           </div>
         </div>
         <div className="endpoint-picker" aria-label="Operation target endpoints">
-          {endpoints.slice(0, 12).map((endpoint) => (
+          {visibleOperationEndpoints.map((endpoint) => (
             <label className="check-row" key={endpoint.id}>
               <input
                 type="checkbox"
@@ -217,6 +219,20 @@ export function WorkflowForms({
               </span>
             </label>
           ))}
+        </div>
+        {endpoints.length > visibleOperationEndpoints.length ? (
+          <span className="subtle">
+            Showing first {visibleOperationEndpoints.length} loaded endpoints. Paste UUIDs below to target any other
+            authorized endpoint.
+          </span>
+        ) : null}
+        <div className="field">
+          <label htmlFor="manual-operation-endpoint-ids">Additional endpoint IDs</label>
+          <input
+            id="manual-operation-endpoint-ids"
+            name="manual_endpoint_ids"
+            placeholder="uuid-1, uuid-2"
+          />
         </div>
         <button className="button primary" title="Preview Redfish operation" disabled={operationPreviewPending}>
           <Zap size={16} /> {operationPreviewPending ? "Previewing" : "Preview Operation"}
@@ -531,7 +547,7 @@ export function WorkflowForms({
           {endpoints.length === 0 ? (
             <span className="subtle">Add or discover endpoints before drafting firmware plans.</span>
           ) : (
-            endpoints.slice(0, 8).map((endpoint) => (
+            visibleFirmwareEndpoints.map((endpoint) => (
               <label className="check-row" key={endpoint.id}>
                 <input name="target_device_ids" type="checkbox" value={endpoint.id} />
                 <span>
@@ -542,6 +558,11 @@ export function WorkflowForms({
             ))
           )}
         </div>
+        {endpoints.length > visibleFirmwareEndpoints.length ? (
+          <span className="subtle">
+            Showing first {visibleFirmwareEndpoints.length} loaded endpoints. Use Additional endpoint IDs for the rest.
+          </span>
+        ) : null}
         <button className="button primary" title="Create firmware plan" disabled={firmwarePlanPending}>
           <Zap size={16} /> {firmwarePlanPending ? "Drafting" : "Draft Plan"}
         </button>

@@ -683,11 +683,16 @@ export async function previewRedfishOperationAction(
   _previousState: OperationActionState,
   formData: FormData
 ): Promise<OperationActionState> {
-  const endpointIds = formValues(formData, "endpoint_ids");
+  const selectedEndpointIds = formValues(formData, "endpoint_ids");
+  const manualEndpointIds = uuidValues(value(formData, "manual_endpoint_ids"));
+  const endpointIds = Array.from(new Set([...selectedEndpointIds, ...manualEndpointIds]));
   const operation = redfishOperationValue(value(formData, "operation"));
 
   if (!operation) {
     return { status: "error", message: "Choose a supported Redfish operation." };
+  }
+  if (value(formData, "manual_endpoint_ids") && manualEndpointIds.length === 0) {
+    return { status: "error", message: "Manual endpoint IDs must be UUIDs separated by commas." };
   }
 
   const parameters = operationParameters(formData, operation);
