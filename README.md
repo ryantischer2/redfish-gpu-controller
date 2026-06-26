@@ -143,3 +143,7 @@ helm upgrade --install redfish-controller ./charts/redfish-controller \
 ## Development Loop
 
 See [docs/development-loop.md](docs/development-loop.md) for the multi-agent review loop covering architecture, security, Redfish safety, maintainability, tests, and frontend workflow checks.
+
+## License
+
+Redfish Controller is released under the [MIT License](LICENSE).
