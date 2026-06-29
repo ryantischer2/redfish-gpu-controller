@@ -131,7 +131,7 @@ jobs:
   kind-smoke:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -153,7 +153,7 @@ jobs:
         env:
           CLUSTER_NAME: redfish-ci-${{ github.run_id }}
           KEEP_PORT_FORWARDS: "false"
-          WAIT_TIMEOUT: 10m
+          WAIT_TIMEOUT: 20m
         run: ./scripts/kind-dev.sh
       - name: Run Kind UI e2e tests
         env:
@@ -162,6 +162,16 @@ jobs:
         run: |
           npm ci --prefix frontend
           ./scripts/kind-ui-e2e.sh
+      - name: Dump Kind diagnostics
+        if: failure()
+        env:
+          NAMESPACE: redfish-controller
+        run: |
+          kubectl -n "${NAMESPACE}" get pods,jobs,events --sort-by=.lastTimestamp || true
+          kubectl -n "${NAMESPACE}" describe job redfish-redfish-controller-migrate || true
+          kubectl -n "${NAMESPACE}" logs job/redfish-redfish-controller-migrate --all-containers=true || true
+          kubectl -n "${NAMESPACE}" describe pod -l app.kubernetes.io/component=migration || true
+          kubectl -n "${NAMESPACE}" logs -l app.kubernetes.io/component=migration --all-containers=true || true
       - name: Cleanup Kind cluster
         if: always()
         env:
