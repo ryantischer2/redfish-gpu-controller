@@ -41,27 +41,80 @@ Without a signed-in user or `NEXT_PUBLIC_DEMO_TENANT_ID`, the UI renders demo da
 
 ## Kubernetes
 
-For local Kubernetes testing, prefer the Kind path below. It builds the local
-images, loads them into Kind, installs every required dependency, starts
-port-forwards, and runs the smoke test.
+The Helm chart can install the application and every required in-cluster
+component: API, frontend, worker, scheduler, TimescaleDB, Redis, migration job,
+firmware artifact PVC, secrets, ingress, and optional NetworkPolicies. Use the
+Kind path for local simulator-backed testing, or the generic cluster path below
+for any conformant Kubernetes cluster with a usable storage class and access to
+your container registry.
 
-For a non-Kind cluster, build and push the API/frontend images to a registry
-that the cluster can pull, then pass those image references to Helm:
+Generic cluster requirements:
+
+- Kubernetes cluster with Helm 3 and `kubectl` access.
+- Container registry reachable by the cluster.
+- Storage class for TimescaleDB and firmware artifacts.
+- Ingress controller and TLS secret if exposing the UI through ingress.
+- Network path from API/worker pods to the Redfish BMC management networks.
+
+From the repository root, build and push the API/frontend images:
 
 ```bash
 docker build -t registry.example.com/redfish-controller-api:0.1.0 backend
 docker build -t registry.example.com/redfish-controller-frontend:0.1.0 frontend
 docker push registry.example.com/redfish-controller-api:0.1.0
 docker push registry.example.com/redfish-controller-frontend:0.1.0
-
-helm upgrade --install redfish-controller ./charts/redfish-controller \
-  --set api.image=registry.example.com/redfish-controller-api:0.1.0 \
-  --set worker.image=registry.example.com/redfish-controller-api:0.1.0 \
-  --set scheduler.image=registry.example.com/redfish-controller-api:0.1.0 \
-  --set frontend.image=registry.example.com/redfish-controller-frontend:0.1.0
 ```
 
-Use `values.yaml` to switch to external PostgreSQL/TimescaleDB or Redis, configure ingress/TLS, storage classes, replicas, and secrets.
+Create a cluster values file:
+
+```bash
+cp charts/redfish-controller/values-cluster-example.yaml my-values.yaml
+```
+
+Edit `my-values.yaml` and replace every `REPLACE_WITH_*` value. At minimum,
+set image references, image pull secrets for private registries, secrets,
+storage classes, ingress host/TLS settings, CORS origin, and NetworkPolicy CIDRs
+or explicit allow-all overrides.
+
+Production-mode Helm installs fail fast if any `REPLACE_WITH_*` placeholder
+remains.
+
+Install every chart-managed component:
+
+```bash
+helm upgrade --install redfish-controller ./charts/redfish-controller \
+  --namespace redfish-controller \
+  --create-namespace \
+  --values ./my-values.yaml \
+  --wait \
+  --timeout 20m
+```
+
+Verify the rollout:
+
+```bash
+kubectl -n redfish-controller get pods,jobs,pvc
+kubectl -n redfish-controller rollout status deployment/redfish-controller-redfish-controller-api
+kubectl -n redfish-controller rollout status deployment/redfish-controller-redfish-controller-frontend
+kubectl -n redfish-controller rollout status deployment/redfish-controller-redfish-controller-worker
+```
+
+If ingress is not enabled, port-forward the frontend and API:
+
+```bash
+kubectl -n redfish-controller port-forward svc/redfish-controller-redfish-controller-frontend 3001:3000
+kubectl -n redfish-controller port-forward svc/redfish-controller-redfish-controller-api 8001:8000
+```
+
+Then open `http://127.0.0.1:3001`. Use the configured
+`secrets.platformAdminToken` to bootstrap the first tenant admin; the full
+commands are in [charts/redfish-controller/README.md](charts/redfish-controller/README.md).
+
+The example values install chart-managed TimescaleDB and Redis. You can switch
+to external services in `my-values.yaml`; external database deployments must
+use TimescaleDB with permission for the migration job to create the
+`timescaledb` extension and hypertables. Plain PostgreSQL is not sufficient for
+the metrics store migrations.
 
 For local Kind testing, use the repo script:
 
@@ -128,17 +181,11 @@ curl -s -X POST "http://localhost:8001/api/v1/users/${USER_ID}/password" \
 
 Open the frontend and sign in as `operator@example.com`, tenant `test`, password `local-test-password-12345`.
 
-External database deployments must use TimescaleDB with permission to create the `timescaledb` extension and hypertables. Plain PostgreSQL is not sufficient for the metrics store migrations.
-
-Production installs must provide strong secrets and real auth integration:
-
-```bash
-helm upgrade --install redfish-controller ./charts/redfish-controller \
-  --set secrets.jwtSecret="$(openssl rand -hex 32)" \
-  --set secrets.credentialMasterKey="$(openssl rand -hex 32)" \
-  --set secrets.platformAdminToken="$(openssl rand -hex 32)" \
-  --set config.devHeaderAuthEnabled=false
-```
+Production installs must provide strong secrets, `config.devHeaderAuthEnabled=false`,
+NetworkPolicies or equivalent cluster controls, and real auth integration.
+The example values use broad ingress and Redfish egress policy overrides as a
+portable bootstrap fallback; tighten those to your ingress and BMC management
+network CIDRs before production use.
 
 ## Development Loop
 

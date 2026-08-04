@@ -1,0 +1,50 @@
+Redfish Controller has been installed.
+
+Release: {{ .Release.Name }}
+Namespace: {{ .Release.Namespace }}
+
+Installed components:
+  - API: {{ include "redfish-controller.fullname" . }}-api
+  - Frontend: {{ include "redfish-controller.fullname" . }}-frontend
+  - Worker: {{ include "redfish-controller.fullname" . }}-worker
+  - Scheduler: {{ include "redfish-controller.fullname" . }}-scheduler
+  {{- if .Values.redis.internal.enabled }}
+  - Redis: {{ include "redfish-controller.fullname" . }}-redis
+  {{- else }}
+  - Redis: external
+  {{- end }}
+  {{- if .Values.database.internal.enabled }}
+  - TimescaleDB: {{ include "redfish-controller.fullname" . }}-timescaledb
+  {{- else }}
+  - TimescaleDB: external
+  {{- end }}
+  - Migration job: {{ include "redfish-controller.fullname" . }}-migrate
+
+Check rollout status:
+  kubectl -n {{ .Release.Namespace }} get pods,jobs,pvc
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "redfish-controller.fullname" . }}-api
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "redfish-controller.fullname" . }}-frontend
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "redfish-controller.fullname" . }}-worker
+
+{{- if .Values.ingress.enabled }}
+Open the application:
+  {{- if .Values.ingress.tls.enabled }}
+  https://{{ .Values.ingress.host }}
+  {{- else }}
+  http://{{ .Values.ingress.host }}
+  {{- end }}
+{{- else }}
+No ingress is enabled. Start local port-forwards:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "redfish-controller.fullname" . }}-frontend 3001:3000
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "redfish-controller.fullname" . }}-api 8001:8000
+
+Then open:
+  http://127.0.0.1:3001
+{{- end }}
+
+Bootstrap the first tenant admin with the configured platform admin token:
+  export API_BASE="{{ if .Values.ingress.enabled }}{{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}{{ else }}http://127.0.0.1:8001{{ end }}"
+  export PLATFORM_TOKEN="<your secrets.platformAdminToken value>"
+
+Full bootstrap commands are in this chart README. For packaged chart installs,
+run `helm show readme <chart-reference>`.

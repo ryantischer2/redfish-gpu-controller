@@ -20,6 +20,10 @@ spec:
     spec:
       serviceAccountName: {{ include "redfish-controller.serviceAccountName" . }}
       automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.security.datastorePodSecurityContext | nindent 8 }}
       containers:

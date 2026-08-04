@@ -1,0 +1,102 @@
+# Copy this file and replace every REPLACE_* value before installing on a
+# non-Kind Kubernetes cluster.
+#
+# This example deploys every required component from this chart:
+# API, frontend, worker, scheduler, Redis, TimescaleDB, migration job,
+# firmware storage PVC, secrets, optional ingress, and NetworkPolicies.
+
+global:
+  imagePullPolicy: IfNotPresent
+
+# Uncomment when using a private registry.
+# imagePullSecrets:
+#   - name: redfish-controller-registry
+
+api:
+  image: REPLACE_WITH_REGISTRY/redfish-controller-api:0.1.0
+  replicas: 1
+
+frontend:
+  image: REPLACE_WITH_REGISTRY/redfish-controller-frontend:0.1.0
+  replicas: 1
+  localSetupEnabled: "false"
+  testFixturesEnabled: "false"
+
+worker:
+  image: REPLACE_WITH_REGISTRY/redfish-controller-api:0.1.0
+  replicas: 1
+
+scheduler:
+  image: REPLACE_WITH_REGISTRY/redfish-controller-api:0.1.0
+  replicas: 1
+
+simulator:
+  enabled: false
+  image: REPLACE_WITH_REGISTRY/redfish-controller-api:0.1.0
+
+ingress:
+  enabled: true
+  className: REPLACE_WITH_INGRESS_CLASS
+  host: redfish-controller.example.com
+  tls:
+    enabled: true
+    secretName: redfish-controller-tls
+
+networkPolicy:
+  enabled: true
+  ingress:
+    # Prefer explicit ingress controller or load balancer CIDRs. Set
+    # allowAllFrontend/allowAllApi only for clusters where those source ranges
+    # cannot be represented reliably.
+    allowAllFrontend: true
+    allowAllApi: true
+    frontendCidrs: []
+    apiCidrs: []
+  egress:
+    # Prefer explicit management network CIDRs for Redfish BMC access.
+    allowAllRedfish: true
+    redfishCidrs: []
+    redfishPorts:
+      - 443
+      - 80
+      - 8443
+    # Leave empty while using chart-managed TimescaleDB and Redis.
+    databaseCidrs: []
+    redisCidrs: []
+
+secrets:
+  jwtSecret: REPLACE_WITH_64_HEX_RANDOM_JWT_SECRET
+  credentialMasterKey: REPLACE_WITH_64_HEX_RANDOM_CREDENTIAL_MASTER_KEY
+  platformAdminToken: REPLACE_WITH_64_HEX_RANDOM_PLATFORM_ADMIN_TOKEN
+  databasePassword: REPLACE_WITH_RANDOM_DATABASE_PASSWORD
+  redisPassword: REPLACE_WITH_RANDOM_REDIS_PASSWORD
+
+database:
+  internal:
+    enabled: true
+    storageClassName: REPLACE_WITH_STORAGE_CLASS
+    size: 50Gi
+  external:
+    timescaleEnabled: false
+
+redis:
+  internal:
+    enabled: true
+
+persistence:
+  firmware:
+    enabled: true
+    # ReadWriteOnce is available on more clusters than ReadWriteMany. Keep API
+    # and worker replicas at 1 with this access mode unless your storage class
+    # supports multi-node attachment or you switch to ReadWriteMany.
+    accessMode: ReadWriteOnce
+    storageClassName: REPLACE_WITH_STORAGE_CLASS
+    size: 100Gi
+
+config:
+  environment: production
+  devHeaderAuthEnabled: "false"
+  testFixturesEnabled: "false"
+  redfishOperationExecutionEnabled: "false"
+  eventIngestSecret: REPLACE_WITH_RANDOM_EVENT_INGEST_SECRET
+  corsAllowedOrigins: "https://redfish-controller.example.com"

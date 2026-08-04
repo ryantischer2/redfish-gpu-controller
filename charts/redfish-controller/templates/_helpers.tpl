@@ -143,6 +143,47 @@ redis://{{ include "redfish-controller.fullname" . }}-redis:6379/0
 {{- if eq .Values.config.environment "production" -}}
 {{- $weakJwt := list "" "change-me" "change-me-in-production" -}}
 {{- $weakCredential := list "" "change-me" "change-me-with-32-plus-random-chars" "dev-only-unsafe-master-key-change-me" -}}
+{{- $requiredValues := dict
+  "api.image" .Values.api.image
+  "frontend.image" .Values.frontend.image
+  "worker.image" .Values.worker.image
+  "scheduler.image" .Values.scheduler.image
+  "secrets.jwtSecret" .Values.secrets.jwtSecret
+  "secrets.credentialMasterKey" .Values.secrets.credentialMasterKey
+  "secrets.platformAdminToken" .Values.secrets.platformAdminToken
+  "secrets.databasePassword" .Values.secrets.databasePassword
+  "secrets.redisPassword" .Values.secrets.redisPassword
+  "config.eventIngestSecret" .Values.config.eventIngestSecret
+-}}
+{{- range $name, $value := $requiredValues -}}
+{{- if hasPrefix "REPLACE_WITH" (toString $value) -}}
+{{- fail (printf "production requires replacing placeholder %s" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.simulator.enabled (hasPrefix "REPLACE_WITH" (toString .Values.simulator.image)) -}}
+{{- fail "production requires replacing placeholder simulator.image when simulator.enabled=true" -}}
+{{- end -}}
+{{- if and .Values.ingress.enabled (hasPrefix "REPLACE_WITH" (toString .Values.ingress.className)) -}}
+{{- fail "production requires replacing placeholder ingress.className or setting it to an empty string to use the cluster default" -}}
+{{- end -}}
+{{- if and .Values.ingress.enabled .Values.ingress.tls.enabled (hasPrefix "REPLACE_WITH" (toString .Values.ingress.tls.secretName)) -}}
+{{- fail "production requires replacing placeholder ingress.tls.secretName" -}}
+{{- end -}}
+{{- if and .Values.database.internal.enabled .Values.database.internal.storageClassName (hasPrefix "REPLACE_WITH" (toString .Values.database.internal.storageClassName)) -}}
+{{- fail "production requires replacing placeholder database.internal.storageClassName or setting it to an empty string to use the cluster default" -}}
+{{- end -}}
+{{- if and .Values.persistence.firmware.enabled .Values.persistence.firmware.storageClassName (hasPrefix "REPLACE_WITH" (toString .Values.persistence.firmware.storageClassName)) -}}
+{{- fail "production requires replacing placeholder persistence.firmware.storageClassName or setting it to an empty string to use the cluster default" -}}
+{{- end -}}
+{{- if and (not .Values.database.internal.enabled) (hasPrefix "REPLACE_WITH" (toString .Values.database.external.host)) -}}
+{{- fail "production requires replacing placeholder database.external.host" -}}
+{{- end -}}
+{{- if and (not .Values.database.internal.enabled) (hasPrefix "REPLACE_WITH" (toString .Values.database.external.passwordSecretName)) -}}
+{{- fail "production requires replacing placeholder database.external.passwordSecretName" -}}
+{{- end -}}
+{{- if and (not .Values.redis.internal.enabled) (hasPrefix "REPLACE_WITH" (toString .Values.redis.external.url)) -}}
+{{- fail "production requires replacing placeholder redis.external.url" -}}
+{{- end -}}
 {{- if has .Values.secrets.jwtSecret $weakJwt -}}
 {{- fail "production requires a non-placeholder secrets.jwtSecret" -}}
 {{- end -}}

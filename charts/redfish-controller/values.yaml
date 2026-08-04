@@ -1,6 +1,8 @@
 global:
   imagePullPolicy: IfNotPresent
 
+imagePullSecrets: []
+
 serviceAccount:
   create: true
   name: ""
