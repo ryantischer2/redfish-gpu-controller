@@ -143,7 +143,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - uses: azure/setup-helm@v5
-      - uses: azure/setup-kubectl@v4
+      - uses: azure/setup-kubectl@v5
       - name: Install Kind
         run: |
           curl -fsSL -o kind https://kind.sigs.k8s.io/dl/v0.29.0/kind-linux-amd64
